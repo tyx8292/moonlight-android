@@ -13,6 +13,8 @@ import com.limelight.binding.input.driver.UsbDriverService;
 import com.limelight.binding.input.evdev.EvdevListener;
 import com.limelight.binding.input.touch.TouchContext;
 import com.limelight.binding.input.virtual_controller.VirtualController;
+import com.limelight.binding.input.virtualmouse.VirtualMouseOverlay;
+import com.limelight.binding.input.keymapper.KeyMapOverlay;
 import com.limelight.binding.video.CrashListener;
 import com.limelight.binding.video.MediaCodecDecoderRenderer;
 import com.limelight.binding.video.MediaCodecHelper;
@@ -113,6 +115,8 @@ public class Game extends Activity implements SurfaceHolder.Callback,
     private ControllerHandler controllerHandler;
     private KeyboardTranslator keyboardTranslator;
     private VirtualController virtualController;
+    private VirtualMouseOverlay virtualMouseOverlay;
+    private KeyMapOverlay keyMapOverlay;
 
     private PreferenceConfiguration prefConfig;
     private SharedPreferences tombstonePrefs;
@@ -516,6 +520,16 @@ public class Game extends Activity implements SurfaceHolder.Callback,
             virtualController.show();
         }
 
+        if (prefConfig.virtualMouse) {
+            // Floating virtual mouse widget (small icon <-> big mouse)
+            virtualMouseOverlay = new VirtualMouseOverlay(this, conn, (FrameLayout)streamView.getParent());
+        }
+
+        if (prefConfig.keyMapping) {
+            // On-screen key mapping overlay
+            keyMapOverlay = new KeyMapOverlay(this, conn, (FrameLayout)streamView.getParent());
+        }
+
         if (prefConfig.usbDriver) {
             // Start the USB driver
             bindService(new Intent(this, UsbDriverService.class),
@@ -699,6 +713,12 @@ public class Game extends Activity implements SurfaceHolder.Callback,
             if (virtualController != null) {
                 virtualController.hide();
             }
+            if (virtualMouseOverlay != null) {
+                virtualMouseOverlay.hide();
+            }
+            if (keyMapOverlay != null) {
+                keyMapOverlay.hide();
+            }
 
             performanceOverlayView.setVisibility(View.GONE);
             notificationOverlayView.setVisibility(View.GONE);
@@ -718,6 +738,12 @@ public class Game extends Activity implements SurfaceHolder.Callback,
 
             if (virtualController != null) {
                 virtualController.show();
+            }
+            if (virtualMouseOverlay != null) {
+                virtualMouseOverlay.show();
+            }
+            if (keyMapOverlay != null) {
+                keyMapOverlay.show();
             }
 
             if (prefConfig.enablePerfOverlay) {
@@ -1066,6 +1092,14 @@ public class Game extends Activity implements SurfaceHolder.Callback,
         if (controllerHandler != null) {
             controllerHandler.destroy();
         }
+        if (virtualMouseOverlay != null) {
+            virtualMouseOverlay.destroy();
+            virtualMouseOverlay = null;
+        }
+        if (keyMapOverlay != null) {
+            keyMapOverlay.destroy();
+            keyMapOverlay = null;
+        }
         if (keyboardTranslator != null) {
             InputManager inputManager = (InputManager) getSystemService(Context.INPUT_SERVICE);
             inputManager.unregisterInputDeviceListener(keyboardTranslator);
@@ -1111,6 +1145,12 @@ public class Game extends Activity implements SurfaceHolder.Callback,
 
         if (virtualController != null) {
             virtualController.hide();
+        }
+        if (virtualMouseOverlay != null) {
+            virtualMouseOverlay.hide();
+        }
+        if (keyMapOverlay != null) {
+            keyMapOverlay.hide();
         }
 
         if (conn != null) {

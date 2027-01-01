@@ -144,6 +144,16 @@
             android:title="@string/title_checkbox_absolute_mouse_mode"
             android:summary="@string/summary_checkbox_absolute_mouse_mode"
             android:defaultValue="false" />
+        <CheckBoxPreference
+            android:key="checkbox_virtual_mouse"
+            android:title="@string/title_checkbox_virtual_mouse"
+            android:summary="@string/summary_checkbox_virtual_mouse"
+            android:defaultValue="false" />
+        <CheckBoxPreference
+            android:key="checkbox_key_mapping"
+            android:title="@string/title_checkbox_key_mapping"
+            android:summary="@string/summary_checkbox_key_mapping"
+            android:defaultValue="false" />
     </PreferenceCategory>
     <PreferenceCategory android:title="@string/category_on_screen_controls_settings"
         android:key="category_onscreen_controls">

@@ -1,0 +1,671 @@
+package com.limelight.binding.input.virtualmouse;
+
+import android.annotation.SuppressLint;
+import android.content.Context;
+import android.content.SharedPreferences;
+import android.graphics.Canvas;
+import android.graphics.Paint;
+import android.graphics.Path;
+import android.graphics.RectF;
+import android.os.Handler;
+import android.os.Looper;
+import android.view.MotionEvent;
+import android.view.View;
+import android.view.ViewConfiguration;
+import android.widget.FrameLayout;
+
+import com.limelight.nvstream.NvConnection;
+import com.limelight.nvstream.input.MouseButtonPacket;
+
+/**
+ * UU-style floating virtual mouse widget.
+ *
+ * Collapsed: a small round icon that can be dragged anywhere on screen.
+ * Tap the icon to expand into a big mouse graphic with:
+ *   - top-left area   = left button
+ *   - top-right area  = right button
+ *   - wheel pill      = scroll up (top half / up arrow) / scroll down (bottom half / down arrow)
+ *   - middle pill     = middle button
+ *   - bottom area     = body: drag to move the cursor relatively, tap for left click,
+ *                       long-press then drag to move the widget itself
+ *   - top-right X     = collapse back to the small icon
+ *
+ * The widget's center position is persisted as a fraction of the screen size.
+ */
+public class VirtualMouseOverlay {
+    private static final String PREFS_NAME = "virtual_mouse";
+    private static final String PREF_X = "center_x";
+    private static final String PREF_Y = "center_y";
+
+    private static final float CURSOR_SCALE = 1.8f;
+    private static final short WHEEL_STEP = 120;
+    private static final long BODY_LONG_PRESS_MS = 420;
+    private static final long WHEEL_REPEAT_START_MS = 450;
+    private static final long WHEEL_REPEAT_INTERVAL_MS = 90;
+
+    private final Context context;
+    private final NvConnection conn;
+    private final FrameLayout parent;
+    private final SharedPreferences prefs;
+    private final Handler handler = new Handler(Looper.getMainLooper());
+    private final int touchSlop;
+
+    private final IconView iconView;
+    private final PadView padView;
+
+    private final int screenWidth;
+    private final int screenHeight;
+    private final int iconSize;
+    private final int padWidth;   // includes close-button padding on both axes
+    private final int padHeight;
+
+    private boolean expanded = false;
+    private boolean hidden = false;
+    private float centerX; // px, current center of the widget's pad / icon
+    private float centerY;
+
+    public VirtualMouseOverlay(Context context, NvConnection conn, FrameLayout parent) {
+        this.context = context;
+        this.conn = conn;
+        this.parent = parent;
+        this.prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+        this.touchSlop = ViewConfiguration.get(context).getScaledTouchSlop();
+
+        float density = context.getResources().getDisplayMetrics().density;
+        screenWidth = context.getResources().getDisplayMetrics().widthPixels;
+        screenHeight = context.getResources().getDisplayMetrics().heightPixels;
+
+        iconSize = Math.round(44 * density);
+        int minDim = Math.min(screenWidth, screenHeight);
+        float padS = Math.max(minDim * 0.26f, 72 * density); // pad width without close-button padding
+        padWidth = Math.round(padS * 1.20f);
+        padHeight = Math.round(padS * 1.12f + padS * 0.20f);
+
+        // Default position: right side, vertically centered
+        centerX = prefs.getFloat(PREF_X, 0.86f) * screenWidth;
+        centerY = prefs.getFloat(PREF_Y, 0.50f) * screenHeight;
+
+        iconView = new IconView(context);
+        padView = new PadView(context);
+        padView.setVisibility(View.GONE);
+
+        parent.addView(iconView, new FrameLayout.LayoutParams(iconSize, iconSize));
+        parent.addView(padView, new FrameLayout.LayoutParams(padWidth, padHeight));
+
+        positionViews();
+    }
+
+    public void hide() {
+        hidden = true;
+        iconView.setVisibility(View.GONE);
+        padView.setVisibility(View.GONE);
+    }
+
+    public void show() {
+        hidden = false;
+        iconView.setVisibility(expanded ? View.GONE : View.VISIBLE);
+        padView.setVisibility(expanded ? View.VISIBLE : View.GONE);
+    }
+
+    public void destroy() {
+        handler.removeCallbacksAndMessages(null);
+        padView.releaseAllButtons();
+        parent.removeView(iconView);
+        parent.removeView(padView);
+    }
+
+    private void savePosition() {
+        prefs.edit()
+                .putFloat(PREF_X, centerX / screenWidth)
+                .putFloat(PREF_Y, centerY / screenHeight)
+                .apply();
+    }
+
+    private void positionViews() {
+        centerX = clamp(centerX, 0, screenWidth);
+        centerY = clamp(centerY, 0, screenHeight);
+
+        FrameLayout.LayoutParams ip = (FrameLayout.LayoutParams) iconView.getLayoutParams();
+        int iw = iconSize;
+        ip.leftMargin = clamp(Math.round(centerX - iw / 2f), 0, Math.max(0, screenWidth - iw));
+        ip.topMargin = clamp(Math.round(centerY - iw / 2f), 0, Math.max(0, screenHeight - iw));
+        iconView.setLayoutParams(ip);
+
+        FrameLayout.LayoutParams pp = (FrameLayout.LayoutParams) padView.getLayoutParams();
+        pp.leftMargin = clamp(Math.round(centerX - padWidth / 2f), 0, Math.max(0, screenWidth - padWidth));
+        pp.topMargin = clamp(Math.round(centerY - padHeight / 2f), 0, Math.max(0, screenHeight - padHeight));
+        padView.setLayoutParams(pp);
+    }
+
+    private void expand() {
+        expanded = true;
+        iconView.setVisibility(View.GONE);
+        padView.setVisibility(View.VISIBLE);
+        padView.resetState();
+        positionViews();
+    }
+
+    private void collapse() {
+        padView.releaseAllButtons();
+        padView.resetState();
+        expanded = false;
+        padView.setVisibility(View.GONE);
+        iconView.setVisibility(View.VISIBLE);
+        positionViews();
+        savePosition();
+    }
+
+    private static int clamp(int v, int min, int max) {
+        return Math.max(min, Math.min(max, v));
+    }
+
+    private static float clamp(float v, float min, float max) {
+        return Math.max(min, Math.min(max, v));
+    }
+
+    private void sendWheel(boolean up) {
+        conn.sendMouseHighResScroll((short) (up ? WHEEL_STEP : -WHEEL_STEP));
+    }
+
+    // ------------------------------------------------------------------------------------
+    // Collapsed icon
+    // ------------------------------------------------------------------------------------
+
+    private class IconView extends View {
+        private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private float downRawX, downRawY;
+        private int startLeft, startTop;
+        private boolean dragging;
+
+        IconView(Context context) {
+            super(context);
+            setClickable(true);
+        }
+
+        @Override
+        protected void onDraw(Canvas canvas) {
+            float w = getWidth(), h = getHeight();
+            float cx = w / 2f, cy = h / 2f;
+            float r = Math.min(w, h) / 2f;
+
+            // Dark translucent disc
+            paint.setStyle(Paint.Style.FILL);
+            paint.setColor(0xCC2B2B2B);
+            canvas.drawCircle(cx, cy, r * 0.96f, paint);
+
+            // White mouse body
+            float bw = r * 0.80f, bh = r * 1.06f;
+            float left = cx - bw / 2f, top = cy - bh / 2f;
+            paint.setColor(0xFFFFFFFF);
+            canvas.drawRoundRect(new RectF(left, top, left + bw, top + bh), bw * 0.46f, bw * 0.46f, paint);
+
+            // Wheel slot
+            float sw = bw * 0.15f, sh = bh * 0.30f;
+            paint.setColor(0xCC2B2B2B);
+            canvas.drawRoundRect(new RectF(cx - sw / 2f, top, cx + sw / 2f, top + sh), sw * 0.5f, sw * 0.5f, paint);
+        }
+
+        @SuppressLint("ClickableViewAccessibility")
+        @Override
+        public boolean onTouchEvent(MotionEvent event) {
+            if (hidden) {
+                return false;
+            }
+            switch (event.getActionMasked()) {
+                case MotionEvent.ACTION_DOWN:
+                    downRawX = event.getRawX();
+                    downRawY = event.getRawY();
+                    startLeft = ((FrameLayout.LayoutParams) iconView.getLayoutParams()).leftMargin;
+                    startTop = ((FrameLayout.LayoutParams) iconView.getLayoutParams()).topMargin;
+                    dragging = false;
+                    return true;
+                case MotionEvent.ACTION_MOVE: {
+                    float dx = event.getRawX() - downRawX;
+                    float dy = event.getRawY() - downRawY;
+                    if (!dragging && Math.hypot(dx, dy) > touchSlop) {
+                        dragging = true;
+                    }
+                    if (dragging) {
+                        centerX = startLeft + iconSize / 2f + dx;
+                        centerY = startTop + iconSize / 2f + dy;
+                        positionViews();
+                    }
+                    return true;
+                }
+                case MotionEvent.ACTION_UP:
+                    if (dragging) {
+                        savePosition();
+                    } else {
+                        expand();
+                    }
+                    dragging = false;
+                    return true;
+                case MotionEvent.ACTION_CANCEL:
+                    if (dragging) {
+                        savePosition();
+                    }
+                    dragging = false;
+                    return true;
+                default:
+                    return false;
+            }
+        }
+    }
+
+    // ------------------------------------------------------------------------------------
+    // Expanded big mouse
+    // ------------------------------------------------------------------------------------
+
+    private static final int REGION_NONE = 0;
+    private static final int REGION_LEFT = 1;
+    private static final int REGION_RIGHT = 2;
+    private static final int REGION_MIDDLE = 3;
+    private static final int REGION_WHEEL_UP = 4;
+    private static final int REGION_WHEEL_DOWN = 5;
+    private static final int REGION_BODY = 6;
+    private static final int REGION_CLOSE = 7;
+
+    private static final int MODE_NONE = 0;
+    private static final int MODE_BUTTON = 1;
+    private static final int MODE_WHEEL = 2;
+    private static final int MODE_UNDECIDED = 3;   // finger on body, not yet moved/long-pressed
+    private static final int MODE_CURSOR = 4;
+    private static final int MODE_WIDGET_DRAG = 5;
+
+    private class PadView extends View {
+        private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Path clipPath = new Path();
+
+        // Pad geometry (pad-local coordinates, origin at pad top-left)
+        private float S;      // pad width
+        private float H;      // pad height
+        private float xp;     // padding around pad inside the view
+        private float radius;
+        private float stroke;
+        private float midY;
+        private float vLineX;
+        private final RectF wheelBox = new RectF();
+        private final RectF middleBox = new RectF();
+        private float closeR;
+
+        private int pressedRegion = REGION_NONE;
+        private int mode = MODE_NONE;
+        private float downLocalX, downLocalY;
+        private float lastX, lastY;
+        private float downRawX, downRawY;
+        private int startLeft, startTop;
+        private float moveAccumX, moveAccumY;
+
+        private final Runnable wheelRepeat = new Runnable() {
+            @Override
+            public void run() {
+                if (mode == MODE_WHEEL && pressedRegion == REGION_WHEEL_UP) {
+                    sendWheel(true);
+                    handler.postDelayed(this, WHEEL_REPEAT_INTERVAL_MS);
+                } else if (mode == MODE_WHEEL && pressedRegion == REGION_WHEEL_DOWN) {
+                    sendWheel(false);
+                    handler.postDelayed(this, WHEEL_REPEAT_INTERVAL_MS);
+                }
+            }
+        };
+
+        private final Runnable bodyLongPress = new Runnable() {
+            @Override
+            public void run() {
+                if (mode == MODE_UNDECIDED) {
+                    mode = MODE_WIDGET_DRAG;
+                    FrameLayout.LayoutParams lp = (FrameLayout.LayoutParams) padView.getLayoutParams();
+                    startLeft = lp.leftMargin;
+                    startTop = lp.topMargin;
+                }
+            }
+        };
+
+        PadView(Context context) {
+            super(context);
+            setClickable(true);
+            setFocusable(false);
+        }
+
+        private void ensureGeometry() {
+            if (S > 0) {
+                return;
+            }
+            // pad width = view width / 1.20, and pad height = view height - 2 * padding
+            S = getWidth() / 1.20f;
+            xp = S * 0.10f;
+            H = S * 1.12f;
+            radius = S * 0.24f;
+            stroke = Math.max(2f, S * 0.012f);
+            midY = H * 0.585f;
+            vLineX = S * 0.485f;
+            wheelBox.set(S * 0.355f, H * 0.100f, S * 0.620f, H * 0.378f);
+            middleBox.set(S * 0.390f, H * 0.455f, S * 0.620f, H * 0.630f);
+            closeR = S * 0.085f;
+        }
+
+        void resetState() {
+            handler.removeCallbacks(wheelRepeat);
+            handler.removeCallbacks(bodyLongPress);
+            mode = MODE_NONE;
+            pressedRegion = REGION_NONE;
+            invalidate();
+        }
+
+        void releaseAllButtons() {
+            handler.removeCallbacks(wheelRepeat);
+            handler.removeCallbacks(bodyLongPress);
+            if (mode == MODE_BUTTON) {
+                if (pressedRegion == REGION_LEFT) {
+                    conn.sendMouseButtonUp(MouseButtonPacket.BUTTON_LEFT);
+                } else if (pressedRegion == REGION_RIGHT) {
+                    conn.sendMouseButtonUp(MouseButtonPacket.BUTTON_RIGHT);
+                } else if (pressedRegion == REGION_MIDDLE) {
+                    conn.sendMouseButtonUp(MouseButtonPacket.BUTTON_MIDDLE);
+                }
+            }
+            mode = MODE_NONE;
+            pressedRegion = REGION_NONE;
+            invalidate();
+        }
+
+        private int regionAt(float vx, float vy) {
+            // vx, vy are view-local coordinates
+            float lx = vx - xp;
+            float ly = vy - xp;
+
+            float cdx = lx - S, cdy = ly;
+            if (Math.hypot(cdx, cdy) <= closeR * 1.35f) {
+                return REGION_CLOSE;
+            }
+            if (lx < 0 || lx > S || ly < 0 || ly > H) {
+                return REGION_NONE;
+            }
+            if (wheelBox.contains(lx, ly)) {
+                return ly < wheelBox.centerY() ? REGION_WHEEL_UP : REGION_WHEEL_DOWN;
+            }
+            if (middleBox.contains(lx, ly)) {
+                return REGION_MIDDLE;
+            }
+            if (ly > midY) {
+                return REGION_BODY;
+            }
+            return lx < vLineX ? REGION_LEFT : REGION_RIGHT;
+        }
+
+        @Override
+        protected void onDraw(Canvas canvas) {
+            if (getWidth() == 0) {
+                return;
+            }
+            ensureGeometry();
+            float padLeft = xp, padTop = xp;
+
+            // Save and translate so pad's top-left is (0, 0) in canvas coordinates
+            canvas.save();
+            canvas.translate(padLeft, padTop);
+
+            // Pad background
+            paint.setStyle(Paint.Style.FILL);
+            paint.setColor(0xFFE8E8F7);
+            RectF padRect = new RectF(0, 0, S, H);
+            canvas.drawRoundRect(padRect, radius, radius, paint);
+
+            // Pressed region highlight (clipped to pad)
+            if (pressedRegion != REGION_NONE && pressedRegion != REGION_CLOSE && mode != MODE_NONE) {
+                paint.setColor(0xFFD2D2EA);
+                RectF hr = null;
+                switch (pressedRegion) {
+                    case REGION_LEFT:
+                        hr = new RectF(0, 0, vLineX, midY);
+                        break;
+                    case REGION_RIGHT:
+                        hr = new RectF(vLineX, 0, S, midY);
+                        break;
+                    case REGION_MIDDLE:
+                        hr = new RectF(middleBox);
+                        break;
+                    case REGION_WHEEL_UP:
+                        hr = new RectF(wheelBox.left, wheelBox.top, wheelBox.right, wheelBox.centerY());
+                        break;
+                    case REGION_WHEEL_DOWN:
+                        hr = new RectF(wheelBox.left, wheelBox.centerY(), wheelBox.right, wheelBox.bottom);
+                        break;
+                    case REGION_BODY:
+                        hr = new RectF(0, midY, S, H);
+                        break;
+                }
+                if (hr != null) {
+                    clipPath.reset();
+                    clipPath.addRoundRect(padRect, radius, radius, Path.Direction.CW);
+                    canvas.save();
+                    canvas.clipPath(clipPath);
+                    canvas.drawRect(hr, paint);
+                    canvas.restore();
+                }
+            }
+
+            // Divider lines
+            paint.setStyle(Paint.Style.STROKE);
+            paint.setStrokeWidth(stroke);
+            paint.setColor(0xFF8C8C8C);
+            paint.setStrokeCap(Paint.Cap.ROUND);
+            // horizontal mid divider
+            canvas.drawLine(0, midY, S, midY, paint);
+            // vertical divider above the wheel
+            canvas.drawLine(vLineX, 0, vLineX, wheelBox.top, paint);
+            // vertical divider between wheel and middle button
+            canvas.drawLine(vLineX, wheelBox.bottom, vLineX, middleBox.top, paint);
+
+            // Wheel pill (fill first so the dividers under it are hidden, like the real mouse graphic)
+            int pillFill = (pressedRegion == REGION_WHEEL_UP || pressedRegion == REGION_WHEEL_DOWN) && mode != MODE_NONE
+                    ? 0xFFD2D2EA : 0xFFE8E8F7;
+            paint.setStyle(Paint.Style.FILL);
+            paint.setColor(pillFill);
+            canvas.drawRoundRect(wheelBox, S * 0.05f, S * 0.05f, paint);
+            paint.setStyle(Paint.Style.STROKE);
+            paint.setStrokeWidth(stroke);
+            paint.setColor(0xFF8C8C8C);
+            canvas.drawRoundRect(wheelBox, S * 0.05f, S * 0.05f, paint);
+
+            // Arrow glyphs inside the wheel pill
+            paint.setStyle(Paint.Style.FILL);
+            paint.setColor(0xFF8C8C8C);
+            float cx = vLineX;
+            float aw = S * 0.042f, ah = S * 0.040f;
+            // up arrow
+            float uy = wheelBox.top + (wheelBox.height() * 0.27f);
+            Path up = new Path();
+            up.moveTo(cx, uy - ah);
+            up.lineTo(cx + aw, uy + ah * 0.55f);
+            up.lineTo(cx - aw, uy + ah * 0.55f);
+            up.close();
+            canvas.drawPath(up, paint);
+            // down arrow
+            float dy = wheelBox.top + (wheelBox.height() * 0.73f);
+            Path down = new Path();
+            down.moveTo(cx, dy + ah);
+            down.lineTo(cx + aw, dy - ah * 0.55f);
+            down.lineTo(cx - aw, dy - ah * 0.55f);
+            down.close();
+            canvas.drawPath(down, paint);
+
+            // Middle button box + glyph
+            paint.setStyle(Paint.Style.FILL);
+            paint.setColor(pressedRegion == REGION_MIDDLE && mode != MODE_NONE ? 0xFFD2D2EA : 0xFFE8E8F7);
+            canvas.drawRoundRect(middleBox, S * 0.055f, S * 0.055f, paint);
+            paint.setStyle(Paint.Style.STROKE);
+            paint.setStrokeWidth(stroke);
+            paint.setColor(0xFF8C8C8C);
+            canvas.drawRoundRect(middleBox, S * 0.055f, S * 0.055f, paint);
+            paint.setStrokeCap(Paint.Cap.ROUND);
+            float gl = middleBox.left + middleBox.width() * 0.24f;
+            float gr = middleBox.right - middleBox.width() * 0.24f;
+            canvas.drawLine(gl, middleBox.top + middleBox.height() * 0.40f, gr, middleBox.top + middleBox.height() * 0.40f, paint);
+            canvas.drawLine(gl, middleBox.top + middleBox.height() * 0.62f, gr, middleBox.top + middleBox.height() * 0.62f, paint);
+
+            // Pad border (redraw on top so it looks crisp)
+            paint.setStyle(Paint.Style.STROKE);
+            paint.setStrokeWidth(stroke);
+            paint.setColor(0xFF8C8C8C);
+            canvas.drawRoundRect(padRect, radius, radius, paint);
+
+            canvas.restore();
+
+            // Close (X) button at top-right corner of the pad, drawn in view coordinates
+            float ccx = padLeft + S, ccy = padTop;
+            paint.setStyle(Paint.Style.FILL);
+            paint.setColor(pressedRegion == REGION_CLOSE ? 0xCC555555 : 0xAA3A3A3A);
+            canvas.drawCircle(ccx, ccy, closeR, paint);
+            paint.setStyle(Paint.Style.STROKE);
+            paint.setStrokeWidth(Math.max(2f, closeR * 0.22f));
+            paint.setColor(0xFFFFFFFF);
+            paint.setStrokeCap(Paint.Cap.ROUND);
+            float k = closeR * 0.42f;
+            canvas.drawLine(ccx - k, ccy - k, ccx + k, ccy + k, paint);
+            canvas.drawLine(ccx + k, ccy - k, ccx - k, ccy + k, paint);
+        }
+
+        private void sendScrollOnce(int region) {
+            sendWheel(region == REGION_WHEEL_UP);
+        }
+
+        @SuppressLint("ClickableViewAccessibility")
+        @Override
+        public boolean onTouchEvent(MotionEvent event) {
+            if (hidden || getWidth() == 0) {
+                return false;
+            }
+            ensureGeometry();
+
+            switch (event.getActionMasked()) {
+                case MotionEvent.ACTION_DOWN: {
+                    downRawX = event.getRawX();
+                    downRawY = event.getRawY();
+                    downLocalX = lastX = event.getX();
+                    downLocalY = lastY = event.getY();
+                    moveAccumX = moveAccumY = 0;
+                    int region = regionAt(downLocalX, downLocalY);
+                    if (region == REGION_NONE) {
+                        return false;
+                    }
+                    pressedRegion = region;
+                    switch (region) {
+                        case REGION_CLOSE:
+                            mode = MODE_NONE;
+                            break;
+                        case REGION_LEFT:
+                            mode = MODE_BUTTON;
+                            conn.sendMouseButtonDown(MouseButtonPacket.BUTTON_LEFT);
+                            break;
+                        case REGION_RIGHT:
+                            mode = MODE_BUTTON;
+                            conn.sendMouseButtonDown(MouseButtonPacket.BUTTON_RIGHT);
+                            break;
+                        case REGION_MIDDLE:
+                            mode = MODE_BUTTON;
+                            conn.sendMouseButtonDown(MouseButtonPacket.BUTTON_MIDDLE);
+                            break;
+                        case REGION_WHEEL_UP:
+                        case REGION_WHEEL_DOWN:
+                            mode = MODE_WHEEL;
+                            sendScrollOnce(region);
+                            handler.postDelayed(wheelRepeat, WHEEL_REPEAT_START_MS);
+                            break;
+                        case REGION_BODY:
+                            mode = MODE_UNDECIDED;
+                            handler.postDelayed(bodyLongPress, BODY_LONG_PRESS_MS);
+                            break;
+                    }
+                    invalidate();
+                    return true;
+                }
+                case MotionEvent.ACTION_MOVE: {
+                    float x = event.getX();
+                    float y = event.getY();
+                    float dx = x - lastX;
+                    float dy = y - lastY;
+                    lastX = x;
+                    lastY = y;
+
+                    if (mode == MODE_UNDECIDED) {
+                        float totalDx = x - downLocalX;
+                        float totalDy = y - downLocalY;
+                        if (Math.hypot(totalDx, totalDy) > Math.max(touchSlop, S * 0.03f)) {
+                            handler.removeCallbacks(bodyLongPress);
+                            mode = MODE_CURSOR;
+                        }
+                    }
+
+                    if (mode == MODE_CURSOR) {
+                        moveAccumX += dx * CURSOR_SCALE;
+                        moveAccumY += dy * CURSOR_SCALE;
+                        int idX = (int) moveAccumX;
+                        int idY = (int) moveAccumY;
+                        if (idX != 0 || idY != 0) {
+                            conn.sendMouseMove((short) idX, (short) idY);
+                            moveAccumX -= idX;
+                            moveAccumY -= idY;
+                        }
+                    } else if (mode == MODE_WIDGET_DRAG) {
+                        float rawDx = event.getRawX() - downRawX;
+                        float rawDy = event.getRawY() - downRawY;
+                        centerX = startLeft + padWidth / 2f + rawDx;
+                        centerY = startTop + padHeight / 2f + rawDy;
+                        positionViews();
+                    }
+                    return true;
+                }
+                case MotionEvent.ACTION_UP: {
+                    handler.removeCallbacks(bodyLongPress);
+                    handler.removeCallbacks(wheelRepeat);
+                    if (pressedRegion == REGION_CLOSE) {
+                        pressedRegion = REGION_NONE;
+                        mode = MODE_NONE;
+                        invalidate();
+                        collapse();
+                        return true;
+                    }
+                    if (mode == MODE_BUTTON) {
+                        sendButtonUp(pressedRegion);
+                    } else if (mode == MODE_UNDECIDED) {
+                        // quick tap on the body = left click
+                        conn.sendMouseButtonDown(MouseButtonPacket.BUTTON_LEFT);
+                        handler.postDelayed(new Runnable() {
+                            @Override
+                            public void run() {
+                                conn.sendMouseButtonUp(MouseButtonPacket.BUTTON_LEFT);
+                            }
+                        }, 60);
+                    } else if (mode == MODE_WIDGET_DRAG) {
+                        savePosition();
+                    }
+                    pressedRegion = REGION_NONE;
+                    mode = MODE_NONE;
+                    invalidate();
+                    return true;
+                }
+                case MotionEvent.ACTION_CANCEL: {
+                    releaseAllButtons();
+                    return true;
+                }
+                default:
+                    return false;
+            }
+        }
+
+        private void sendButtonUp(int region) {
+            switch (region) {
+                case REGION_LEFT:
+                    conn.sendMouseButtonUp(MouseButtonPacket.BUTTON_LEFT);
+                    break;
+                case REGION_RIGHT:
+                    conn.sendMouseButtonUp(MouseButtonPacket.BUTTON_RIGHT);
+                    break;
+                case REGION_MIDDLE:
+                    conn.sendMouseButtonUp(MouseButtonPacket.BUTTON_MIDDLE);
+                    break;
+            }
+        }
+    }
+}
