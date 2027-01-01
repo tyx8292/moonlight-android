@@ -537,7 +537,7 @@ public class Game extends Activity implements SurfaceHolder.Callback,
 
         if (prefConfig.keyMapping) {
             // On-screen key mapping overlay
-            keyMapOverlay = new KeyMapOverlay(this, conn, (FrameLayout)streamView.getParent());
+            keyMapOverlay = new KeyMapOverlay(this, conn, (FrameLayout)streamView.getParent(), streamView);
         }
 
         if (prefConfig.usbDriver) {

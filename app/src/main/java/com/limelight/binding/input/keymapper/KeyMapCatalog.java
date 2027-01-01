@@ -15,6 +15,7 @@ public class KeyMapCatalog {
     public static final int MOUSE_X2 = 1005;
     public static final int WHEEL_UP = 1006;
     public static final int WHEEL_DOWN = 1007;
+    public static final int WHEEL_BOTH = 1008;
 
     public static class KeyDef {
         public final String label;
@@ -48,6 +49,7 @@ public class KeyMapCatalog {
         add(gMouse, "侧键 2", MOUSE_X2);
         add(gMouse, "滚轮上", WHEEL_UP);
         add(gMouse, "滚轮下", WHEEL_DOWN);
+        add(gMouse, "双向滚轮", WHEEL_BOTH);
 
         // Modifiers & common
         add(gMod, "Ctrl", 0xA2);
@@ -60,6 +62,11 @@ public class KeyMapCatalog {
         add(gMod, "Backspace", 0x08);
         add(gMod, "Esc", 0x1B);
         add(gMod, "Caps Lock", 0x14);
+        add(gMod, "Menu", 0x5D);
+        add(gNav, "PrtSc", 0x2C);
+        add(gNav, "Scroll", 0x91);
+        add(gNav, "Pause", 0x13);
+        add(gMod, "Num Lock", 0x90);
 
         // Letters
         for (char c = 'A'; c <= 'Z'; c++) {
@@ -141,7 +148,7 @@ public class KeyMapCatalog {
     }
 
     public static boolean isMouseAction(int code) {
-        return code >= 1001 && code <= 1007;
+        return code >= 1001 && code <= 1008;
     }
 
     /** Build the display label for a mapping from its codes. */

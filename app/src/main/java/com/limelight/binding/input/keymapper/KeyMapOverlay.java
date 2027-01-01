@@ -3,11 +3,13 @@ package com.limelight.binding.input.keymapper;
 import android.app.AlertDialog;
 import android.content.Context;
 import android.content.DialogInterface;
-import android.graphics.Color;
+import android.content.res.ColorStateList;
+import android.graphics.drawable.GradientDrawable;
 import android.text.InputType;
 import android.util.DisplayMetrics;
 import android.util.TypedValue;
 import android.view.Gravity;
+import android.view.MotionEvent;
 import android.view.View;
 import android.widget.Button;
 import android.widget.EditText;
@@ -23,25 +25,37 @@ import com.limelight.nvstream.input.KeyboardPacket;
 import com.limelight.nvstream.input.MouseButtonPacket;
 
 import java.util.ArrayList;
-import java.util.LinkedHashSet;
+import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
-import java.util.Set;
+import java.util.Map;
 
 /**
- * On-screen key mapping overlay: renders mapping buttons on top of the stream,
- * sends keyboard / mouse / wheel / combo input to the host, and provides an
- * in-stream edit mode (drag to move, resize handle, tap to edit, add, plans).
+ * Virtual keyboard / key mapping overlay.
+ *
+ * Edit mode shows the top toolbar (方案名称 / 单个按键 / 组合键 / 3D视角控制 / 清空 / 取消 / 保存);
+ * "单个按键" opens the full-screen {@link VirtualKeyboardPanel} with the PC keyboard,
+ * mouse/wheel cards and function cards. On-screen widgets support single keys, combos,
+ * mouse buttons, direction wheels (固定位置 or 自由摇杆-左半屏触发), function clips
+ * (轮盘功能夹 / 列表功能夹), macros, hide-all, quick zoom, right-click mode, keyboard input
+ * and a 3D look pad. Selecting a widget opens its settings panel (size / opacity / wheel
+ * position / edit keys / delete).
  */
 public class KeyMapOverlay {
     private static final short WHEEL_STEP = 120;
     private static final int MAX_COMBO = 4;
     private static final int MIN_SIZE_DP = 26;
-    private static final int MAX_SIZE_DP = 120;
-    private static final int MIN_ALPHA_PCT = 15;
+    private static final int MAX_SIZE_DP = 130;
+
+    private static final int BAR_BG = 0xFF1B1B20;
+    private static final int TEXT = 0xFFE9E9EF;
+    private static final int SUB = 0xFF8E8E99;
+    private static final int BLUE = 0xFF3D7BFF;
 
     private final Context context;
     private final NvConnection conn;
     private final FrameLayout parent;
+    private final View streamView;
     private final KeyMapStore store;
     private final float density;
     private int screenW, screenH;
@@ -51,49 +65,44 @@ public class KeyMapOverlay {
     private final FrameLayout root;
     private final Button editToggle;
     private final LinearLayout editBar;
-    private final List<KeyMapButtonView> buttonViews = new ArrayList<>();
-    private final Set<KeyMapButtonView> heldViews = new LinkedHashSet<>();
+    private final LinearLayout configPanel;
+    private final VirtualKeyboardPanel panel;
+
+    private final List<Widget> widgets = new ArrayList<>();
+    private final Map<View, Widget> widgetByView = new HashMap<>();
+    private final Map<Widget, int[]> heldCodes = new LinkedHashMap<>();
+    private final Map<Widget, Integer> wheelDirCode = new HashMap<>();
 
     private boolean editMode = false;
+    private boolean hiddenFlag = false;
+    private boolean allHidden = false;
+    private boolean rightClickMode = false;
+    private boolean zoomActive = false;
+    private KeyMapProfile.Entry selected = null;
+    private List<KeyMapProfile.Entry> backupEntries = null;
 
-    private final KeyMapButtonView.Listener buttonListener = new KeyMapButtonView.Listener() {
-        @Override
-        public void onButtonPressed(KeyMapButtonView v) {
-            heldViews.add(v);
-            pressEntry(v.getEntry());
+    private Widget floatingWidget = null;
+    private int floatingPointerId = -1;
+    private int floatingMx, floatingMy;
+
+    private View listScrim = null;
+    private LinearLayout listPopup = null;
+
+    private static class Widget {
+        KeyMapProfile.Entry entry;
+        View view;
+
+        Widget(KeyMapProfile.Entry entry, View view) {
+            this.entry = entry;
+            this.view = view;
         }
+    }
 
-        @Override
-        public void onButtonReleased(KeyMapButtonView v) {
-            heldViews.remove(v);
-            releaseEntry(v.getEntry());
-        }
-
-        @Override
-        public void onEditTap(KeyMapButtonView v) {
-            showEditDialog(v);
-        }
-
-        @Override
-        public void onMoveStep(KeyMapButtonView v, float dx, float dy) {
-            KeyMapProfile.Entry e = v.getEntry();
-            e.x = clamp(e.x + dx / screenW, 0.02f, 0.98f);
-            e.y = clamp(e.y + dy / screenH, 0.02f, 0.98f);
-            applyLayout(v);
-        }
-
-        @Override
-        public void onResizeTo(KeyMapButtonView v, float sizePx) {
-            KeyMapProfile.Entry e = v.getEntry();
-            e.sizeDp = clamp(sizePx / density, MIN_SIZE_DP, MAX_SIZE_DP);
-            applyLayout(v);
-        }
-    };
-
-    public KeyMapOverlay(Context context, NvConnection conn, FrameLayout parent) {
+    public KeyMapOverlay(Context context, NvConnection conn, FrameLayout parent, View streamView) {
         this.context = context;
         this.conn = conn;
         this.parent = parent;
+        this.streamView = streamView;
         this.store = new KeyMapStore(context);
         this.density = context.getResources().getDisplayMetrics().density;
         this.screenW = context.getResources().getDisplayMetrics().widthPixels;
@@ -103,7 +112,7 @@ public class KeyMapOverlay {
         parent.addView(root, new FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
 
-        // Floating toggle button (small gear, like the virtual controller's configure button)
+        // Floating toggle button (gear)
         editToggle = new Button(context);
         editToggle.setBackgroundResource(R.drawable.ic_settings);
         editToggle.setAlpha(0.25f);
@@ -120,52 +129,51 @@ public class KeyMapOverlay {
         });
         root.addView(editToggle, toggleParams);
 
-        // Edit toolbar
+        // Main edit toolbar
         editBar = new LinearLayout(context);
         editBar.setOrientation(LinearLayout.HORIZONTAL);
         editBar.setGravity(Gravity.CENTER_VERTICAL);
-        editBar.setBackgroundColor(0xAA000000);
-        int pad = Math.round(6 * density);
-        editBar.setPadding(pad, pad, pad, pad);
+        editBar.setBackgroundColor(BAR_BG);
+        int bpad = dp(6);
+        editBar.setPadding(bpad, bpad, bpad, bpad);
         editBar.setVisibility(View.GONE);
-
-        Button addBtn = makeBarButton("＋ 添加按键");
-        addBtn.setOnClickListener(new View.OnClickListener() {
-            @Override
-            public void onClick(View v) {
-                addEntry();
-            }
-        });
-        Button planBtn = makeBarButton("方案");
-        planBtn.setOnClickListener(new View.OnClickListener() {
-            @Override
-            public void onClick(View v) {
-                showPlanDialog();
-            }
-        });
-        Button doneBtn = makeBarButton("完成");
-        doneBtn.setOnClickListener(new View.OnClickListener() {
-            @Override
-            public void onClick(View v) {
-                exitEditMode();
-            }
-        });
-        editBar.addView(addBtn);
-        editBar.addView(planBtn);
-        editBar.addView(doneBtn);
-
+        buildEditBar();
         FrameLayout.LayoutParams blp = new FrameLayout.LayoutParams(
-                FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT);
-        blp.gravity = Gravity.TOP | Gravity.CENTER_HORIZONTAL;
-        blp.topMargin = Math.round(10 * density);
+                FrameLayout.LayoutParams.MATCH_PARENT, dp(42));
+        blp.gravity = Gravity.TOP;
         root.addView(editBar, blp);
 
-        root.setClickable(false);
+        // Selected-widget settings panel
+        configPanel = new LinearLayout(context);
+        configPanel.setOrientation(LinearLayout.VERTICAL);
+        GradientDrawable cfgBg = new GradientDrawable();
+        cfgBg.setColor(0xE61E1E25);
+        cfgBg.setCornerRadius(dp(10));
+        configPanel.setBackground(cfgBg);
+        configPanel.setPadding(dp(10), dp(8), dp(10), dp(8));
+        configPanel.setVisibility(View.GONE);
+        FrameLayout.LayoutParams clp = new FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.WRAP_CONTENT);
+        clp.topMargin = dp(46);
+        clp.leftMargin = dp(8);
+        clp.rightMargin = dp(8);
+        root.addView(configPanel, clp);
+
+        // Full-screen virtual keyboard setup panel (added last so it is always on top)
+        panel = new VirtualKeyboardPanel(context, panelListener, screenW, screenH);
+        root.addView(panel.getView(), new FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
+
+        root.setOnTouchListener(new View.OnTouchListener() {
+            @Override
+            public boolean onTouch(View v, MotionEvent event) {
+                return handleRootTouch(event);
+            }
+        });
+
         reload();
 
-        // onCreate() requests landscape but the rotation finishes asynchronously,
-        // so DisplayMetrics above may still describe the old orientation. Track the
-        // real container size and re-fit the buttons whenever it changes.
+        // Rotation completes asynchronously; re-fit to the real container size whenever it changes
         layoutListener = new View.OnLayoutChangeListener() {
             @Override
             public void onLayoutChange(View v, int left, int top, int right, int bottom,
@@ -182,7 +190,59 @@ public class KeyMapOverlay {
         });
     }
 
-    /** Re-fit buttons after the container size changed (e.g. rotation or PiP). */
+    private final VirtualKeyboardPanel.Listener panelListener = new VirtualKeyboardPanel.Listener() {
+        @Override
+        public List<KeyMapProfile.Entry> entries() {
+            KeyMapProfile p = store.getActiveProfile();
+            return p == null ? new ArrayList<KeyMapProfile.Entry>() : p.entries;
+        }
+
+        @Override
+        public void onAddEntry(KeyMapProfile.Entry e) {
+            KeyMapProfile p = store.getActiveProfile();
+            if (p == null) {
+                return;
+            }
+            p.entries.add(e);
+            store.save();
+            reload();
+        }
+
+        @Override
+        public void onEntryUpdated(KeyMapProfile.Entry e) {
+            store.save();
+            reload();
+        }
+
+        @Override
+        public void onClosed() {
+            reload();
+        }
+    };
+
+    private int dp(float v) {
+        return Math.round(v * density);
+    }
+
+    private static float clamp(float v, float min, float max) {
+        return Math.max(min, Math.min(max, v));
+    }
+
+    private static int clampInt(int v, int min, int max) {
+        return Math.max(min, Math.min(max, v));
+    }
+
+    private static GradientDrawable roundBg(int color, float radiusPx) {
+        GradientDrawable g = new GradientDrawable();
+        g.setColor(color);
+        g.setCornerRadius(radiusPx);
+        return g;
+    }
+
+    // ------------------------------------------------------------------------------------
+    // Lifecycle / layout
+    // ------------------------------------------------------------------------------------
+
     public void refreshLayout() {
         int w = parent.getWidth();
         int h = parent.getHeight();
@@ -200,6 +260,7 @@ public class KeyMapOverlay {
         }
         screenW = w;
         screenH = h;
+        panel.setScreenSize(w, h);
 
         if (toggleParams != null) {
             int toggleSize = (int) (screenH * 0.08f);
@@ -209,35 +270,34 @@ public class KeyMapOverlay {
             toggleParams.topMargin = Math.round(15 * density) + toggleSize + Math.round(8 * density);
             editToggle.setLayoutParams(toggleParams);
         }
-
-        for (KeyMapButtonView bv : buttonViews) {
-            applyLayout(bv);
+        endFloating();
+        for (Widget wd : widgets) {
+            applyLayout(wd);
         }
-    }
-
-    private Button makeBarButton(String text) {
-        Button b = new Button(context);
-        b.setText(text);
-        b.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
-        b.setAllCaps(false);
-        b.setPadding(Math.round(12 * density), 0, Math.round(12 * density), 0);
-        b.setMinWidth(0);
-        b.setMinimumWidth(0);
-        b.setFocusable(false);
-        return b;
+        updateVisibility();
     }
 
     public void hide() {
         releaseAllHeld();
+        endFloating();
+        dismissListPopup();
+        hiddenFlag = true;
         root.setVisibility(View.GONE);
     }
 
     public void show() {
+        hiddenFlag = false;
         root.setVisibility(View.VISIBLE);
+        updateVisibility();
     }
 
     public void destroy() {
         releaseAllHeld();
+        endFloating();
+        dismissListPopup();
+        if (panel.isOpen()) {
+            panel.close();
+        }
         parent.removeOnLayoutChangeListener(layoutListener);
         parent.removeView(root);
     }
@@ -246,75 +306,882 @@ public class KeyMapOverlay {
         return editMode;
     }
 
-    private static float clamp(float v, float min, float max) {
-        return Math.max(min, Math.min(max, v));
-    }
-
     // ------------------------------------------------------------------------------------
-    // Layout
+    // Widget creation / layout
     // ------------------------------------------------------------------------------------
 
     private void reload() {
         releaseAllHeld();
-        for (KeyMapButtonView bv : buttonViews) {
-            root.removeView(bv);
+        endFloating();
+        dismissListPopup();
+        for (Widget wd : widgets) {
+            root.removeView(wd.view);
         }
-        buttonViews.clear();
+        widgets.clear();
+        widgetByView.clear();
 
         KeyMapProfile p = store.getActiveProfile();
-        if (p == null) {
+        if (p != null) {
+            for (KeyMapProfile.Entry e : p.entries) {
+                addWidget(e);
+            }
+        }
+        if (selected != null && (p == null || !p.entries.contains(selected))) {
+            selected = null;
+        }
+
+        // Keep the edit bar / config panel / setup panel on top of the widgets
+        editBar.bringToFront();
+        configPanel.bringToFront();
+        panel.getView().bringToFront();
+
+        if (editMode && selected != null) {
+            Widget sw = findWidget(selected);
+            if (sw != null) {
+                setSelectedVisual(sw, true);
+                showConfigFor(sw);
+            } else {
+                selected = null;
+                configPanel.setVisibility(View.GONE);
+            }
+        } else if (!editMode) {
+            configPanel.setVisibility(View.GONE);
+        }
+        updateVisibility();
+    }
+
+    private void addWidget(KeyMapProfile.Entry e) {
+        View v;
+        if (e.isWheel()) {
+            KeyMapWheelView wv = new KeyMapWheelView(context, e);
+            wv.setListener(new KeyMapWheelView.Listener() {
+                @Override
+                public void onDirChanged(KeyMapWheelView view, int dir) {
+                    Widget w = widgetByView.get(view);
+                    if (w != null) {
+                        handleWheelDir(w, dir);
+                    }
+                }
+
+                @Override
+                public void onEditTap(KeyMapWheelView view) {
+                    Widget w = widgetByView.get(view);
+                    if (w != null) {
+                        selectWidget(w);
+                    }
+                }
+
+                @Override
+                public void onMoveStep(KeyMapWheelView view, float dx, float dy) {
+                    Widget w = widgetByView.get(view);
+                    if (w != null) {
+                        moveEntry(w, dx, dy);
+                    }
+                }
+            });
+            wv.setEditMode(editMode);
+            v = wv;
+        } else if (e.isFunc() && (KeyMapProfile.FUNC_WHEEL_MENU.equals(e.func)
+                || KeyMapProfile.FUNC_LIST_MENU.equals(e.func))) {
+            KeyMapMenuView mv = new KeyMapMenuView(context, e);
+            mv.setListener(new KeyMapMenuView.Listener() {
+                @Override
+                public void onSlotTriggered(KeyMapMenuView view, int index) {
+                    Widget w = widgetByView.get(view);
+                    if (w != null) {
+                        handleMenuSlot(w, index);
+                    }
+                }
+
+                @Override
+                public void onListTap(KeyMapMenuView view) {
+                    Widget w = widgetByView.get(view);
+                    if (w != null) {
+                        showListPopup(w);
+                    }
+                }
+
+                @Override
+                public void onEditTap(KeyMapMenuView view) {
+                    Widget w = widgetByView.get(view);
+                    if (w != null) {
+                        selectWidget(w);
+                    }
+                }
+
+                @Override
+                public void onMoveStep(KeyMapMenuView view, float dx, float dy) {
+                    Widget w = widgetByView.get(view);
+                    if (w != null) {
+                        moveEntry(w, dx, dy);
+                    }
+                }
+            });
+            mv.setEditMode(editMode);
+            v = mv;
+        } else if (e.isFunc() && KeyMapProfile.FUNC_LOOK.equals(e.func)) {
+            KeyMapLookView lv = new KeyMapLookView(context, e);
+            lv.setListener(new KeyMapLookView.Listener() {
+                @Override
+                public void onLook(KeyMapLookView view, float dx, float dy) {
+                    conn.sendMouseMove((short) clamp(Math.round(dx), -400, 400),
+                            (short) clamp(Math.round(dy), -400, 400));
+                }
+
+                @Override
+                public void onEditTap(KeyMapLookView view) {
+                    Widget w = widgetByView.get(view);
+                    if (w != null) {
+                        selectWidget(w);
+                    }
+                }
+
+                @Override
+                public void onMoveStep(KeyMapLookView view, float dx, float dy) {
+                    Widget w = widgetByView.get(view);
+                    if (w != null) {
+                        moveEntry(w, dx, dy);
+                    }
+                }
+            });
+            lv.setEditMode(editMode);
+            v = lv;
+        } else {
+            KeyMapButtonView bv = new KeyMapButtonView(context, e);
+            bv.setListener(new KeyMapButtonView.Listener() {
+                @Override
+                public void onButtonPressed(KeyMapButtonView view) {
+                    Widget w = widgetByView.get(view);
+                    if (w != null) {
+                        handleSimplePressed(w);
+                    }
+                }
+
+                @Override
+                public void onButtonReleased(KeyMapButtonView view) {
+                    Widget w = widgetByView.get(view);
+                    if (w != null) {
+                        handleSimpleReleased(w);
+                    }
+                }
+
+                @Override
+                public void onEditTap(KeyMapButtonView view) {
+                    Widget w = widgetByView.get(view);
+                    if (w != null) {
+                        selectWidget(w);
+                    }
+                }
+
+                @Override
+                public void onMoveStep(KeyMapButtonView view, float dx, float dy) {
+                    Widget w = widgetByView.get(view);
+                    if (w != null) {
+                        moveEntry(w, dx, dy);
+                    }
+                }
+
+                @Override
+                public void onResizeTo(KeyMapButtonView view, float sizePx) {
+                    Widget w = widgetByView.get(view);
+                    if (w != null) {
+                        w.entry.sizeDp = clamp(sizePx / density, MIN_SIZE_DP, MAX_SIZE_DP);
+                        applyLayout(w);
+                    }
+                }
+            });
+            bv.setEditMode(editMode);
+            v = bv;
+        }
+
+        Widget w = new Widget(e, v);
+        widgets.add(w);
+        widgetByView.put(v, w);
+
+        int size = sizePx(w);
+        FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(size, size);
+        int insertAt = root.indexOfChild(editBar);
+        if (insertAt < 0) {
+            root.addView(v, lp);
+        } else {
+            root.addView(v, insertAt, lp);
+        }
+        applyLayout(w);
+    }
+
+    private int sizePx(Widget w) {
+        if (w.view instanceof KeyMapWheelView) {
+            return ((KeyMapWheelView) w.view).sizePx();
+        }
+        if (w.view instanceof KeyMapMenuView) {
+            return ((KeyMapMenuView) w.view).sizePx();
+        }
+        if (w.view instanceof KeyMapLookView) {
+            return ((KeyMapLookView) w.view).sizePx();
+        }
+        if (w.view instanceof KeyMapButtonView) {
+            return ((KeyMapButtonView) w.view).sizePx();
+        }
+        return dp(48);
+    }
+
+    private void applyLayout(Widget w) {
+        KeyMapProfile.Entry e = w.entry;
+        int size = sizePx(w);
+        FrameLayout.LayoutParams lp = (FrameLayout.LayoutParams) w.view.getLayoutParams();
+        if (lp == null) {
+            lp = new FrameLayout.LayoutParams(size, size);
+        }
+        int left = clampInt(Math.round(e.x * screenW - size / 2f), 0, Math.max(0, screenW - size));
+        int top = clampInt(Math.round(e.y * screenH - size / 2f), 0, Math.max(0, screenH - size));
+        if (lp.width != size || lp.height != size || lp.leftMargin != left || lp.topMargin != top) {
+            lp.width = size;
+            lp.height = size;
+            lp.leftMargin = left;
+            lp.topMargin = top;
+            w.view.setLayoutParams(lp);
+        }
+        w.view.invalidate();
+    }
+
+    private Widget findWidget(KeyMapProfile.Entry e) {
+        for (Widget w : widgets) {
+            if (w.entry == e) {
+                return w;
+            }
+        }
+        return null;
+    }
+
+    private void moveEntry(Widget w, float dx, float dy) {
+        KeyMapProfile.Entry e = w.entry;
+        e.x = clamp(e.x + dx / screenW, 0.02f, 0.98f);
+        e.y = clamp(e.y + dy / screenH, 0.02f, 0.98f);
+        applyLayout(w);
+    }
+
+    private void updateVisibility() {
+        if (hiddenFlag) {
+            root.setVisibility(View.GONE);
             return;
         }
-        for (KeyMapProfile.Entry e : p.entries) {
-            KeyMapButtonView bv = new KeyMapButtonView(context, e);
-            bv.setListener(buttonListener);
-            bv.setEditMode(editMode);
-            buttonViews.add(bv);
-            root.addView(bv, new FrameLayout.LayoutParams(bv.sizePx(), bv.sizePx()));
-            applyLayout(bv);
+        KeyMapProfile.Entry hideEntry = null;
+        for (Widget w : widgets) {
+            if (w.entry.isFunc(KeyMapProfile.FUNC_HIDE)) {
+                hideEntry = w.entry;
+                break;
+            }
         }
-    }
-
-    private void applyLayout(KeyMapButtonView bv) {
-        KeyMapProfile.Entry e = bv.getEntry();
-        int size = bv.sizePx();
-        FrameLayout.LayoutParams lp = (FrameLayout.LayoutParams) bv.getLayoutParams();
-        lp.width = size;
-        lp.height = size;
-        lp.leftMargin = clampInt(Math.round(e.x * screenW - size / 2f), 0, Math.max(0, screenW - size));
-        lp.topMargin = clampInt(Math.round(e.y * screenH - size / 2f), 0, Math.max(0, screenH - size));
-        bv.setLayoutParams(lp);
-        bv.invalidate();
-    }
-
-    private static int clampInt(int v, int min, int max) {
-        return Math.max(min, Math.min(max, v));
+        for (Widget w : widgets) {
+            int vis = View.VISIBLE;
+            if (!editMode) {
+                if (w.entry.isWheel() && w.entry.floating && w != floatingWidget) {
+                    vis = View.INVISIBLE;
+                }
+                if (allHidden && w.entry != hideEntry && w != floatingWidget) {
+                    vis = View.INVISIBLE;
+                }
+            }
+            w.view.setVisibility(vis);
+        }
+        // In runtime the root must stay non-clickable so touches that are not caught by a
+        // floating joystick fall through to the stream below (the OnTouchListener still runs).
+        if (!editMode) {
+            root.setClickable(false);
+        }
     }
 
     // ------------------------------------------------------------------------------------
     // Edit mode
     // ------------------------------------------------------------------------------------
 
+    private void buildEditBar() {
+        editBar.addView(barBtn("方案名称 ✎", false, new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                showProfileDialog();
+            }
+        }));
+        editBar.addView(barBtn("＋ 单个按键", false, new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                panel.openAdd();
+            }
+        }));
+        editBar.addView(barBtn("＋ 组合键", false, new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                panel.openCombo();
+            }
+        }));
+        editBar.addView(barBtn("◎ 3D视角控制", false, new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                addLookEntry();
+            }
+        }));
+        editBar.addView(barBtn("清空", false, new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                confirmClear();
+            }
+        }));
+        editBar.addView(barBtn("取消", false, new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                exitEditMode(false);
+            }
+        }));
+        editBar.addView(barBtn("保存", true, new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                exitEditMode(true);
+            }
+        }));
+        View spacer = new View(context);
+        editBar.addView(spacer, new LinearLayout.LayoutParams(0, 1, 1f));
+    }
+
+    private TextView barBtn(String label, boolean primary, View.OnClickListener l) {
+        TextView t = new TextView(context);
+        t.setText(label);
+        t.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f);
+        t.setTextColor(0xFFFFFFFF);
+        t.setGravity(Gravity.CENTER);
+        t.setSingleLine(true);
+        t.setPadding(dp(8), dp(5), dp(8), dp(5));
+        t.setBackground(roundBg(primary ? BLUE : 0xFF2A2A32, dp(6)));
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        lp.rightMargin = dp(5);
+        t.setLayoutParams(lp);
+        t.setOnClickListener(l);
+        return t;
+    }
+
     private void enterEditMode() {
+        if (editMode) {
+            return;
+        }
+        releaseAllHeld();
+        endFloating();
+        dismissListPopup();
+        allHidden = false;
+
+        backupEntries = new ArrayList<>();
+        KeyMapProfile p = store.getActiveProfile();
+        if (p != null) {
+            for (KeyMapProfile.Entry e : p.entries) {
+                backupEntries.add(e.copy());
+            }
+        }
+
         editMode = true;
+        selected = null;
         root.setClickable(true);
+        root.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                deselect();
+            }
+        });
         editToggle.setVisibility(View.GONE);
         editBar.setVisibility(View.VISIBLE);
-        for (KeyMapButtonView bv : buttonViews) {
-            bv.setEditMode(true);
+        configPanel.setVisibility(View.GONE);
+        for (Widget w : widgets) {
+            setEditMode(w, true);
+        }
+        updateVisibility();
+    }
+
+    private void exitEditMode(boolean save) {
+        if (!editMode) {
+            return;
+        }
+        if (panel.isOpen()) {
+            panel.close();
+        }
+        releaseAllHeld();
+        dismissListPopup();
+        if (!save && backupEntries != null) {
+            KeyMapProfile p = store.getActiveProfile();
+            if (p != null) {
+                p.entries.clear();
+                for (KeyMapProfile.Entry e : backupEntries) {
+                    p.entries.add(e);
+                }
+            }
+            // Some edit actions persist immediately; write the restored state back too.
+            store.save();
+        }
+        if (save) {
+            store.save();
+        }
+        backupEntries = null;
+        editMode = false;
+        selected = null;
+        root.setOnClickListener(null);
+        root.setClickable(false);
+        editBar.setVisibility(View.GONE);
+        configPanel.setVisibility(View.GONE);
+        editToggle.setVisibility(View.VISIBLE);
+        for (Widget w : widgets) {
+            setEditMode(w, false);
+            setSelectedVisual(w, false);
+        }
+        updateVisibility();
+        reload();
+    }
+
+    private void setEditMode(Widget w, boolean on) {
+        if (w.view instanceof KeyMapButtonView) {
+            ((KeyMapButtonView) w.view).setEditMode(on);
+        } else if (w.view instanceof KeyMapWheelView) {
+            ((KeyMapWheelView) w.view).setEditMode(on);
+        } else if (w.view instanceof KeyMapMenuView) {
+            ((KeyMapMenuView) w.view).setEditMode(on);
+        } else if (w.view instanceof KeyMapLookView) {
+            ((KeyMapLookView) w.view).setEditMode(on);
         }
     }
 
-    private void exitEditMode() {
-        releaseAllHeld();
-        editMode = false;
-        root.setClickable(false);
-        editToggle.setVisibility(View.VISIBLE);
-        editBar.setVisibility(View.GONE);
-        for (KeyMapButtonView bv : buttonViews) {
-            bv.setEditMode(false);
+    private void setSelectedVisual(Widget w, boolean sel) {
+        if (w.view instanceof KeyMapButtonView) {
+            ((KeyMapButtonView) w.view).setSelectedState(sel);
+        } else if (w.view instanceof KeyMapWheelView) {
+            ((KeyMapWheelView) w.view).setSelectedState(sel);
+        } else if (w.view instanceof KeyMapMenuView) {
+            ((KeyMapMenuView) w.view).setSelectedState(sel);
+        } else if (w.view instanceof KeyMapLookView) {
+            ((KeyMapLookView) w.view).setSelectedState(sel);
         }
-        store.save();
+    }
+
+    private void selectWidget(Widget w) {
+        if (!editMode) {
+            return;
+        }
+        selected = w.entry;
+        for (Widget x : widgets) {
+            setSelectedVisual(x, x == w);
+        }
+        showConfigFor(w);
+        configPanel.bringToFront();
+        panel.getView().bringToFront();
+    }
+
+    private void deselect() {
+        selected = null;
+        for (Widget x : widgets) {
+            setSelectedVisual(x, false);
+        }
+        configPanel.setVisibility(View.GONE);
+    }
+
+    private void addLookEntry() {
+        KeyMapProfile p = store.getActiveProfile();
+        if (p == null) {
+            return;
+        }
+        int n = p.entries.size();
+        KeyMapProfile.Entry e = KeyMapProfile.Entry.func(KeyMapProfile.FUNC_LOOK, "视角",
+                0.70f + (n % 3) * 0.05f, 0.55f + (n % 2) * 0.08f, 72f, 0.55f);
+        p.entries.add(e);
+        reload();
+        Widget w = findWidget(e);
+        if (w != null) {
+            selectWidget(w);
+        }
+    }
+
+    private void confirmClear() {
+        new AlertDialog.Builder(context)
+                .setTitle("清空所有按键")
+                .setMessage("确定要清空当前方案中的所有虚拟按键吗？")
+                .setPositiveButton("清空", new DialogInterface.OnClickListener() {
+                    @Override
+                    public void onClick(DialogInterface dialog, int which) {
+                        KeyMapProfile p = store.getActiveProfile();
+                        if (p != null) {
+                            p.entries.clear();
+                            selected = null;
+                            reload();
+                        }
+                    }
+                })
+                .setNegativeButton("取消", null)
+                .show();
+    }
+
+    // ------------------------------------------------------------------------------------
+    // Selected widget settings panel
+    // ------------------------------------------------------------------------------------
+
+    private void showConfigFor(final Widget w) {
+        final KeyMapProfile.Entry e = w.entry;
+        configPanel.setVisibility(View.VISIBLE);
+        configPanel.removeAllViews();
+
+        // Row 1: name + type-specific edit + delete
+        LinearLayout row1 = new LinearLayout(context);
+        row1.setOrientation(LinearLayout.HORIZONTAL);
+        row1.setGravity(Gravity.CENTER_VERTICAL);
+
+        TextView name = new TextView(context);
+        String nm = e.label == null || e.label.isEmpty() ? defaultLabel(e) : e.label;
+        name.setText(nm + " ✎");
+        name.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
+        name.setTextColor(TEXT);
+        name.setPadding(dp(4), dp(4), dp(8), dp(4));
+        name.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                promptRename(e, w);
+            }
+        });
+        row1.addView(name);
+
+        View spacer = new View(context);
+        row1.addView(spacer, new LinearLayout.LayoutParams(0, 1, 1f));
+
+        if (e.isWheel()) {
+            row1.addView(cfgBtn("编辑轮盘按键", new View.OnClickListener() {
+                @Override
+                public void onClick(View v) {
+                    panel.openWheelKeys(e);
+                }
+            }));
+        } else if (e.isFunc(KeyMapProfile.FUNC_WHEEL_MENU) || e.isFunc(KeyMapProfile.FUNC_LIST_MENU)) {
+            row1.addView(cfgBtn("编辑功能夹", new View.OnClickListener() {
+                @Override
+                public void onClick(View v) {
+                    panel.openMenuFlow(e, e.func);
+                }
+            }));
+        } else if (e.isFunc(KeyMapProfile.FUNC_MACRO)) {
+            row1.addView(cfgBtn("编辑宏按键", new View.OnClickListener() {
+                @Override
+                public void onClick(View v) {
+                    panel.openMacroEditor(e);
+                }
+            }));
+        }
+
+        TextView del = cfgBtn("删除", new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                KeyMapProfile p = store.getActiveProfile();
+                if (p != null) {
+                    p.entries.remove(e);
+                    selected = null;
+                    store.save();
+                    reload();
+                }
+            }
+        });
+        del.setTextColor(0xFFFF6B6B);
+        row1.addView(del);
+        configPanel.addView(row1);
+
+        // Row 2: size + opacity sliders
+        final float[] sizeSteps = sizeSteps(e);
+        int sizeIdx = nearestStep(sizeSteps, e.sizeDp);
+        LinearLayout row2 = new LinearLayout(context);
+        row2.setOrientation(LinearLayout.HORIZONTAL);
+        row2.setGravity(Gravity.CENTER_VERTICAL);
+
+        row2.addView(cfgLabel("按键大小"));
+        final TextView sizeVal = cfgLabel(String.valueOf(sizeIdx + 1));
+        SeekBar sizeSb = new SeekBar(context);
+        sizeSb.setMax(sizeSteps.length - 1);
+        sizeSb.setProgress(sizeIdx);
+        tintSeekBar(sizeSb);
+        sizeSb.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+            @Override
+            public void onProgressChanged(SeekBar seekBar, int progress, boolean fromUser) {
+                sizeVal.setText(String.valueOf(progress + 1));
+                if (fromUser) {
+                    e.sizeDp = sizeSteps[progress];
+                    applyLayout(w);
+                    setSelectedVisual(w, true);
+                }
+            }
+
+            @Override
+            public void onStartTrackingTouch(SeekBar seekBar) {
+            }
+
+            @Override
+            public void onStopTrackingTouch(SeekBar seekBar) {
+                store.save();
+            }
+        });
+        row2.addView(sizeSb, new LinearLayout.LayoutParams(0, dp(34), 1f));
+        row2.addView(sizeVal);
+
+        row2.addView(cfgLabel("不透明度"));
+        final TextView alphaVal = cfgLabel(String.valueOf(Math.round(e.alpha * 100)));
+        SeekBar alphaSb = new SeekBar(context);
+        alphaSb.setMax(90);
+        alphaSb.setProgress(clampInt(Math.round(e.alpha * 100) - 10, 0, 90));
+        tintSeekBar(alphaSb);
+        alphaSb.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+            @Override
+            public void onProgressChanged(SeekBar seekBar, int progress, boolean fromUser) {
+                alphaVal.setText(String.valueOf(progress + 10));
+                if (fromUser) {
+                    e.alpha = (progress + 10) / 100f;
+                    w.view.invalidate();
+                }
+            }
+
+            @Override
+            public void onStartTrackingTouch(SeekBar seekBar) {
+            }
+
+            @Override
+            public void onStopTrackingTouch(SeekBar seekBar) {
+                store.save();
+            }
+        });
+        row2.addView(alphaSb, new LinearLayout.LayoutParams(0, dp(34), 1f));
+        row2.addView(alphaVal);
+        configPanel.addView(row2);
+
+        // Row 3 (wheel only): position mode
+        if (e.isWheel()) {
+            LinearLayout row3 = new LinearLayout(context);
+            row3.setOrientation(LinearLayout.HORIZONTAL);
+            row3.setGravity(Gravity.CENTER_VERTICAL);
+            row3.addView(cfgLabel("轮盘位置"));
+            row3.addView(modeBtn("固定位置", !e.floating, new View.OnClickListener() {
+                @Override
+                public void onClick(View v) {
+                    e.floating = false;
+                    store.save();
+                    showConfigFor(w);
+                    updateVisibility();
+                }
+            }));
+            row3.addView(modeBtn("自由摇杆（左半屏触发）", e.floating, new View.OnClickListener() {
+                @Override
+                public void onClick(View v) {
+                    e.floating = true;
+                    store.save();
+                    showConfigFor(w);
+                    updateVisibility();
+                }
+            }));
+            configPanel.addView(row3);
+        }
+    }
+
+    private String defaultLabel(KeyMapProfile.Entry e) {
+        if (e.isWheel()) {
+            return "轮盘";
+        }
+        if (e.isFunc()) {
+            if (e.isFunc(KeyMapProfile.FUNC_HIDE)) return "隐藏";
+            if (e.isFunc(KeyMapProfile.FUNC_ZOOM)) return "放大";
+            if (e.isFunc(KeyMapProfile.FUNC_RIGHTCLICK)) return "右键";
+            if (e.isFunc(KeyMapProfile.FUNC_WHEEL_MENU)) return "轮盘功能夹";
+            if (e.isFunc(KeyMapProfile.FUNC_LIST_MENU)) return "列表功能夹";
+            if (e.isFunc(KeyMapProfile.FUNC_MACRO)) return "宏";
+            if (e.isFunc(KeyMapProfile.FUNC_KEYBOARD)) return "键盘";
+            if (e.isFunc(KeyMapProfile.FUNC_LOOK)) return "视角";
+        }
+        return KeyMapCatalog.defaultLabel(e.codes);
+    }
+
+    private float[] sizeSteps(KeyMapProfile.Entry e) {
+        if (e.isWheel()) {
+            return new float[]{100, 125, 150, 175, 200};
+        }
+        if (e.isFunc(KeyMapProfile.FUNC_WHEEL_MENU)) {
+            return new float[]{90, 110, 130, 155, 180};
+        }
+        if (e.isFunc()) {
+            return new float[]{42, 50, 58, 68, 80};
+        }
+        return new float[]{32, 40, 48, 58, 70};
+    }
+
+    private int nearestStep(float[] steps, float value) {
+        int best = 0;
+        float bestD = Float.MAX_VALUE;
+        for (int i = 0; i < steps.length; i++) {
+            float d = Math.abs(steps[i] - value);
+            if (d < bestD) {
+                bestD = d;
+                best = i;
+            }
+        }
+        return best;
+    }
+
+    private TextView cfgLabel(String s) {
+        TextView t = new TextView(context);
+        t.setText(s);
+        t.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
+        t.setTextColor(0xFFC8C8D2);
+        t.setPadding(dp(4), 0, dp(4), 0);
+        t.setSingleLine(true);
+        return t;
+    }
+
+    private TextView cfgBtn(String label, View.OnClickListener l) {
+        TextView t = new TextView(context);
+        t.setText(label);
+        t.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
+        t.setTextColor(0xFFFFFFFF);
+        t.setGravity(Gravity.CENTER);
+        t.setSingleLine(true);
+        t.setPadding(dp(9), dp(5), dp(9), dp(5));
+        t.setBackground(roundBg(0xFF3A3A44, dp(6)));
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        lp.leftMargin = dp(6);
+        t.setLayoutParams(lp);
+        t.setOnClickListener(l);
+        return t;
+    }
+
+    private TextView modeBtn(String label, boolean active, View.OnClickListener l) {
+        TextView t = new TextView(context);
+        t.setText((active ? "● " : "○ ") + label);
+        t.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
+        t.setTextColor(active ? 0xFFFFFFFF : 0xFFB8B8C4);
+        t.setPadding(dp(10), dp(5), dp(10), dp(5));
+        t.setBackground(roundBg(active ? BLUE : 0xFF3A3A44, dp(6)));
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        lp.leftMargin = dp(6);
+        t.setLayoutParams(lp);
+        t.setOnClickListener(l);
+        return t;
+    }
+
+    private void tintSeekBar(SeekBar sb) {
+        ColorStateList blue = ColorStateList.valueOf(BLUE);
+        sb.setProgressTintList(blue);
+        sb.setThumbTintList(blue);
+        sb.setProgressBackgroundTintList(ColorStateList.valueOf(0xFF44444E));
+    }
+
+    private void promptRename(final KeyMapProfile.Entry e, final Widget w) {
+        final EditText et = new EditText(context);
+        et.setSingleLine(true);
+        et.setText(e.label == null ? "" : e.label);
+        new AlertDialog.Builder(context)
+                .setTitle("按键名称")
+                .setView(et)
+                .setPositiveButton("确定", new DialogInterface.OnClickListener() {
+                    @Override
+                    public void onClick(DialogInterface dialog, int which) {
+                        String s = et.getText().toString().trim();
+                        e.label = s.isEmpty() ? defaultLabel(e) : s;
+                        store.save();
+                        w.view.invalidate();
+                        showConfigFor(w);
+                    }
+                })
+                .setNegativeButton("取消", null)
+                .show();
+    }
+
+    // ------------------------------------------------------------------------------------
+    // Profile dialog
+    // ------------------------------------------------------------------------------------
+
+    private void showProfileDialog() {
+        final KeyMapProfile active = store.getActiveProfile();
+        final EditText et = new EditText(context);
+        et.setSingleLine(true);
+        et.setHint("方案名称");
+        et.setText(active == null ? "" : active.name);
+        new AlertDialog.Builder(context)
+                .setTitle("方案名称")
+                .setView(et)
+                .setPositiveButton("重命名", new DialogInterface.OnClickListener() {
+                    @Override
+                    public void onClick(DialogInterface dialog, int which) {
+                        if (active != null) {
+                            String n = et.getText().toString().trim();
+                            store.renameProfile(active.id, n.isEmpty() ? active.name : n);
+                            store.save();
+                        }
+                    }
+                })
+                .setNeutralButton("切换/新建", new DialogInterface.OnClickListener() {
+                    @Override
+                    public void onClick(DialogInterface dialog, int which) {
+                        showPlanDialog();
+                    }
+                })
+                .setNegativeButton("取消", null)
+                .show();
+    }
+
+    private void showPlanDialog() {
+        final List<KeyMapProfile> profiles = store.getProfiles();
+        final String[] names = new String[profiles.size()];
+        int current = 0;
+        KeyMapProfile active = store.getActiveProfile();
+        for (int i = 0; i < profiles.size(); i++) {
+            names[i] = profiles.get(i).name;
+            if (active != null && profiles.get(i).id.equals(active.id)) {
+                current = i;
+            }
+        }
+        AlertDialog.Builder b = new AlertDialog.Builder(context);
+        b.setTitle("按键方案");
+        b.setSingleChoiceItems(names, current, new DialogInterface.OnClickListener() {
+            @Override
+            public void onClick(DialogInterface dialog, int which) {
+                store.setActiveProfile(profiles.get(which).id);
+                store.save();
+                selected = null;
+                reload();
+                dialog.dismiss();
+            }
+        });
+        b.setNeutralButton("新建", new DialogInterface.OnClickListener() {
+            @Override
+            public void onClick(DialogInterface dialog, int which) {
+                final EditText et = new EditText(context);
+                et.setSingleLine(true);
+                et.setHint("方案名称");
+                new AlertDialog.Builder(context)
+                        .setTitle("新建方案")
+                        .setView(et)
+                        .setPositiveButton("确定", new DialogInterface.OnClickListener() {
+                            @Override
+                            public void onClick(DialogInterface dialog, int which) {
+                                String n = et.getText().toString().trim();
+                                store.createProfile(n.isEmpty() ? "我的方案" : n);
+                                store.save();
+                                selected = null;
+                                reload();
+                            }
+                        })
+                        .setNegativeButton("取消", null)
+                        .show();
+            }
+        });
+        b.setNegativeButton("删除当前", new DialogInterface.OnClickListener() {
+            @Override
+            public void onClick(DialogInterface dialog, int which) {
+                KeyMapProfile a = store.getActiveProfile();
+                if (a != null) {
+                    store.deleteProfile(a.id);
+                    store.save();
+                    selected = null;
+                    reload();
+                }
+            }
+        });
+        b.setPositiveButton("关闭", null);
+        b.show();
     }
 
     // ------------------------------------------------------------------------------------
@@ -331,7 +1198,15 @@ public class KeyMapOverlay {
                 (byte) 0, (byte) 0);
     }
 
-    private void sendMouseMouseAction(int code, boolean pressed) {
+    private void mouseButton(byte button, boolean down) {
+        if (down) {
+            conn.sendMouseButtonDown(button);
+        } else {
+            conn.sendMouseButtonUp(button);
+        }
+    }
+
+    private void sendMouseAction(int code, boolean pressed) {
         switch (code) {
             case KeyMapCatalog.MOUSE_LEFT:
                 mouseButton(MouseButtonPacket.BUTTON_LEFT, pressed);
@@ -358,329 +1233,481 @@ public class KeyMapOverlay {
                     conn.sendMouseHighResScroll((short) -WHEEL_STEP);
                 }
                 break;
+            case KeyMapCatalog.WHEEL_BOTH:
+                if (pressed) {
+                    conn.sendMouseHighResScroll(WHEEL_STEP);
+                } else {
+                    conn.sendMouseHighResScroll((short) -WHEEL_STEP);
+                }
+                break;
             default:
                 break;
         }
     }
 
-    private void mouseButton(byte button, boolean down) {
-        if (down) {
-            conn.sendMouseButtonDown(button);
-        } else {
-            conn.sendMouseButtonUp(button);
+    private int[] effectiveCodes(int[] codes) {
+        if (!rightClickMode || codes == null) {
+            return codes;
         }
+        int[] out = codes.clone();
+        for (int i = 0; i < out.length; i++) {
+            if (out[i] == KeyMapCatalog.MOUSE_LEFT) {
+                out[i] = KeyMapCatalog.MOUSE_RIGHT;
+            }
+        }
+        return out;
     }
 
-    private void pressEntry(KeyMapProfile.Entry e) {
-        if (e == null || e.codes == null) {
+    private void sendPressCodes(int[] codes) {
+        if (codes == null) {
             return;
         }
-        // Keyboard keys go down first, in order
-        for (int c : e.codes) {
+        for (int c : codes) {
             if (!KeyMapCatalog.isMouseAction(c)) {
                 sendKey(c, true);
             }
         }
-        // Then mouse buttons / wheel
-        for (int c : e.codes) {
+        for (int c : codes) {
             if (KeyMapCatalog.isMouseAction(c)) {
-                sendMouseMouseAction(c, true);
+                sendMouseAction(c, true);
             }
         }
     }
 
-    private void releaseEntry(KeyMapProfile.Entry e) {
-        if (e == null || e.codes == null) {
+    private void sendReleaseCodes(int[] codes) {
+        if (codes == null) {
             return;
         }
-        // Release mouse buttons first
-        for (int i = e.codes.length - 1; i >= 0; i--) {
-            int c = e.codes[i];
+        for (int i = codes.length - 1; i >= 0; i--) {
+            int c = codes[i];
             if (KeyMapCatalog.isMouseAction(c)) {
-                sendMouseMouseAction(c, false);
+                sendMouseAction(c, false);
             }
         }
-        // Then keyboard keys in reverse order
-        for (int i = e.codes.length - 1; i >= 0; i--) {
-            int c = e.codes[i];
+        for (int i = codes.length - 1; i >= 0; i--) {
+            int c = codes[i];
             if (!KeyMapCatalog.isMouseAction(c)) {
                 sendKey(c, false);
             }
         }
     }
 
+    private void quickTap(final int[] codes) {
+        if (codes == null || codes.length == 0) {
+            return;
+        }
+        final int[] eff = effectiveCodes(codes);
+        sendPressCodes(eff);
+        handler.postDelayed(new Runnable() {
+            @Override
+            public void run() {
+                sendReleaseCodes(eff);
+            }
+        }, 70);
+    }
+
     private void releaseAllHeld() {
-        for (KeyMapButtonView bv : new ArrayList<>(heldViews)) {
-            releaseEntry(bv.getEntry());
-            bv.forceReleaseVisual();
+        for (Map.Entry<Widget, int[]> en : new ArrayList<>(heldCodes.entrySet())) {
+            sendReleaseCodes(en.getValue());
+            Widget w = en.getKey();
+            if (w.view instanceof KeyMapButtonView) {
+                ((KeyMapButtonView) w.view).forceReleaseVisual();
+            }
         }
-        heldViews.clear();
+        heldCodes.clear();
+        for (Integer code : new ArrayList<>(wheelDirCode.values())) {
+            if (code != null) {
+                sendReleaseCodes(new int[]{code});
+            }
+        }
+        wheelDirCode.clear();
+        rightClickMode = false;
+        if (zoomActive) {
+            setZoom(false);
+        }
+        for (Widget w : widgets) {
+            if (w.view instanceof KeyMapWheelView) {
+                ((KeyMapWheelView) w.view).resetState();
+            } else if (w.view instanceof KeyMapMenuView) {
+                ((KeyMapMenuView) w.view).cancelInteraction();
+            }
+        }
+        // release any keys held by macros / quick taps roughly (handled by their own timers)
+    }
+
+    private final android.os.Handler handler = new android.os.Handler(android.os.Looper.getMainLooper());
+
+    // ------------------------------------------------------------------------------------
+    // Runtime widget handlers
+    // ------------------------------------------------------------------------------------
+
+    private void handleSimplePressed(Widget w) {
+        if (editMode) {
+            return;
+        }
+        KeyMapProfile.Entry e = w.entry;
+        if (e.isFunc()) {
+            if (e.isFunc(KeyMapProfile.FUNC_HIDE)) {
+                allHidden = !allHidden;
+                updateVisibility();
+            } else if (e.isFunc(KeyMapProfile.FUNC_ZOOM)) {
+                zoomActive = true;
+                setZoom(true);
+            } else if (e.isFunc(KeyMapProfile.FUNC_RIGHTCLICK)) {
+                rightClickMode = true;
+            } else if (e.isFunc(KeyMapProfile.FUNC_KEYBOARD)) {
+                showKeyboardInputDialog();
+            } else if (e.isFunc(KeyMapProfile.FUNC_MACRO)) {
+                playMacro(e);
+            }
+            return;
+        }
+        int[] eff = effectiveCodes(e.codes);
+        heldCodes.put(w, eff);
+        sendPressCodes(eff);
+    }
+
+    private void handleSimpleReleased(Widget w) {
+        KeyMapProfile.Entry e = w.entry;
+        if (e.isFunc()) {
+            if (e.isFunc(KeyMapProfile.FUNC_ZOOM)) {
+                zoomActive = false;
+                setZoom(false);
+            } else if (e.isFunc(KeyMapProfile.FUNC_RIGHTCLICK)) {
+                rightClickMode = false;
+            }
+            return;
+        }
+        int[] eff = heldCodes.remove(w);
+        if (eff != null) {
+            sendReleaseCodes(eff);
+        }
+    }
+
+    private void handleWheelDir(Widget w, int dir) {
+        Integer old = wheelDirCode.remove(w);
+        if (old != null) {
+            sendReleaseCodes(new int[]{old});
+        }
+        if (dir < 0 || editMode) {
+            return;
+        }
+        int[] codes = w.entry.wheelCodes;
+        if (codes == null || codes.length < 4) {
+            return;
+        }
+        int code = codes[clampInt(dir, 0, 3)];
+        int[] eff = effectiveCodes(new int[]{code});
+        wheelDirCode.put(w, eff[0]);
+        sendPressCodes(eff);
+    }
+
+    private void handleMenuSlot(Widget w, int index) {
+        if (editMode || index < 0 || index >= w.entry.slots.size()) {
+            return;
+        }
+        quickTap(w.entry.slots.get(index).codes);
+    }
+
+    private void playMacro(final KeyMapProfile.Entry e) {
+        final List<KeyMapProfile.Slot> steps = new ArrayList<>(e.slots);
+        for (int i = 0; i < steps.size(); i++) {
+            final int[] codes = steps.get(i).codes;
+            if (codes == null || codes.length == 0) {
+                continue;
+            }
+            handler.postDelayed(new Runnable() {
+                @Override
+                public void run() {
+                    quickTap(codes);
+                }
+            }, i * 130L);
+        }
+    }
+
+    private void setZoom(boolean on) {
+        if (streamView == null) {
+            return;
+        }
+        float s = on ? 1.6f : 1f;
+        streamView.setScaleX(s);
+        streamView.setScaleY(s);
     }
 
     // ------------------------------------------------------------------------------------
-    // Dialogs
+    // List clip popup
     // ------------------------------------------------------------------------------------
 
-    private interface PickerCallback {
-        void onPicked(int[] codes);
-    }
-
-    private void showKeyPicker(int[] preselected, final PickerCallback callback) {
-        final List<KeyMapCatalog.KeyDef> all = KeyMapCatalog.all();
-        final String[] items = new String[all.size()];
-        final boolean[] checked = new boolean[all.size()];
-        for (int i = 0; i < all.size(); i++) {
-            KeyMapCatalog.KeyDef d = all.get(i);
-            items[i] = d.label;
-            if (preselected != null) {
-                for (int c : preselected) {
-                    if (c == d.code) {
-                        checked[i] = true;
-                    }
-                }
-            }
+    private void showListPopup(final Widget w) {
+        if (editMode) {
+            return;
         }
-        AlertDialog.Builder b = new AlertDialog.Builder(context);
-        b.setTitle("选择按键（可多选组成组合键，最多 4 个）");
-        b.setMultiChoiceItems(items, checked, new DialogInterface.OnMultiChoiceClickListener() {
-            @Override
-            public void onClick(DialogInterface dialog, int which, boolean isChecked) {
-                checked[which] = isChecked;
-            }
-        });
-        b.setPositiveButton("确定", new DialogInterface.OnClickListener() {
-            @Override
-            public void onClick(DialogInterface dialog, int which) {
-                List<Integer> codes = new ArrayList<>();
-                for (int i = 0; i < all.size(); i++) {
-                    if (checked[i]) {
-                        codes.add(all.get(i).code);
-                    }
-                }
-                if (codes.isEmpty()) {
-                    Toast.makeText(context, "至少选择一个按键", Toast.LENGTH_SHORT).show();
-                    return;
-                }
-                if (codes.size() > MAX_COMBO) {
-                    Toast.makeText(context, "组合键最多 " + MAX_COMBO + " 个按键", Toast.LENGTH_SHORT).show();
-                    return;
-                }
-                int[] result = new int[codes.size()];
-                for (int i = 0; i < result.length; i++) {
-                    result[i] = codes.get(i);
-                }
-                callback.onPicked(result);
-            }
-        });
-        b.setNegativeButton("取消", null);
-        b.show();
-    }
-
-    private void addEntry() {
-        showKeyPicker(null, new PickerCallback() {
-            @Override
-            public void onPicked(int[] codes) {
-                KeyMapProfile p = store.getActiveProfile();
-                if (p == null) {
-                    return;
-                }
-                KeyMapProfile.Entry e = new KeyMapProfile.Entry();
-                e.codes = codes;
-                e.label = KeyMapCatalog.defaultLabel(codes);
-                e.x = 0.42f + (p.entries.size() % 5) * 0.04f;
-                e.y = 0.42f + (p.entries.size() % 4) * 0.05f;
-                e.sizeDp = codes.length > 1 ? 54f : 46f;
-                e.alpha = 0.6f;
-                p.entries.add(e);
-                store.save();
-                reload();
-                Toast.makeText(context, "已添加：" + e.label, Toast.LENGTH_SHORT).show();
-            }
-        });
-    }
-
-    private void showEditDialog(final KeyMapButtonView bv) {
-        final KeyMapProfile.Entry e = bv.getEntry();
-        final KeyMapProfile p = store.getActiveProfile();
-
-        LinearLayout ll = new LinearLayout(context);
-        ll.setOrientation(LinearLayout.VERTICAL);
-        int pad = Math.round(16 * density);
-        ll.setPadding(pad, pad, pad, pad);
-
-        EditText nameEt = new EditText(context);
-        nameEt.setHint("按键名称（显示在按钮上）");
-        nameEt.setSingleLine(true);
-        nameEt.setInputType(InputType.TYPE_CLASS_TEXT);
-        nameEt.setText(e.label == null ? "" : e.label);
-        ll.addView(nameEt);
-
-        final TextView sizeTv = new TextView(context);
-        sizeTv.setText("大小：" + Math.round(e.sizeDp) + " dp");
-        ll.addView(sizeTv);
-        final SeekBar sizeSb = new SeekBar(context);
-        sizeSb.setMax(MAX_SIZE_DP - MIN_SIZE_DP);
-        sizeSb.setProgress(Math.round(e.sizeDp) - MIN_SIZE_DP);
-        sizeSb.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
-            @Override
-            public void onProgressChanged(SeekBar seekBar, int progress, boolean fromUser) {
-                sizeTv.setText("大小：" + (progress + MIN_SIZE_DP) + " dp");
-            }
-
-            @Override
-            public void onStartTrackingTouch(SeekBar seekBar) {
-            }
-
-            @Override
-            public void onStopTrackingTouch(SeekBar seekBar) {
-            }
-        });
-        ll.addView(sizeSb);
-
-        final TextView alphaTv = new TextView(context);
-        alphaTv.setText("不透明度：" + Math.round(e.alpha * 100) + "%");
-        ll.addView(alphaTv);
-        final SeekBar alphaSb = new SeekBar(context);
-        alphaSb.setMax(100 - MIN_ALPHA_PCT);
-        alphaSb.setProgress(Math.round(e.alpha * 100) - MIN_ALPHA_PCT);
-        alphaSb.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
-            @Override
-            public void onProgressChanged(SeekBar seekBar, int progress, boolean fromUser) {
-                alphaTv.setText("不透明度：" + (progress + MIN_ALPHA_PCT) + "%");
-            }
-
-            @Override
-            public void onStartTrackingTouch(SeekBar seekBar) {
-            }
-
-            @Override
-            public void onStopTrackingTouch(SeekBar seekBar) {
-            }
-        });
-        ll.addView(alphaSb);
-
-        AlertDialog.Builder b = new AlertDialog.Builder(context);
-        b.setTitle("编辑按键");
-        b.setView(ll);
-        b.setPositiveButton("确定", new DialogInterface.OnClickListener() {
-            @Override
-            public void onClick(DialogInterface dialog, int which) {
-                String newName = nameEt.getText().toString().trim();
-                if (newName.isEmpty()) {
-                    newName = KeyMapCatalog.defaultLabel(e.codes);
-                }
-                e.label = newName;
-                e.sizeDp = MIN_SIZE_DP + sizeSb.getProgress();
-                e.alpha = (MIN_ALPHA_PCT + alphaSb.getProgress()) / 100f;
-                applyLayout(bv);
-                bv.invalidate();
-                store.save();
-            }
-        });
-        b.setNeutralButton("更改按键", new DialogInterface.OnClickListener() {
-            @Override
-            public void onClick(DialogInterface dialog, int which) {
-                final String oldDefault = KeyMapCatalog.defaultLabel(e.codes);
-                showKeyPicker(e.codes, new PickerCallback() {
-                    @Override
-                    public void onPicked(int[] codes) {
-                        e.codes = codes;
-                        if (e.label == null || e.label.isEmpty() || e.label.equals(oldDefault)) {
-                            e.label = KeyMapCatalog.defaultLabel(codes);
-                        }
-                        bv.invalidate();
-                        store.save();
-                        showEditDialog(bv);
-                    }
-                });
-            }
-        });
-        b.setNegativeButton("删除", new DialogInterface.OnClickListener() {
-            @Override
-            public void onClick(DialogInterface dialog, int which) {
-                if (p != null) {
-                    p.entries.remove(e);
-                    store.save();
-                    reload();
-                }
-            }
-        });
-        b.show();
-    }
-
-    private void showPlanDialog() {
-        final List<KeyMapProfile> profiles = store.getProfiles();
-        final String[] names = new String[profiles.size()];
-        int current = 0;
-        KeyMapProfile active = store.getActiveProfile();
-        for (int i = 0; i < profiles.size(); i++) {
-            names[i] = profiles.get(i).name;
-            if (active != null && profiles.get(i).id.equals(active.id)) {
-                current = i;
-            }
+        dismissListPopup();
+        final List<KeyMapProfile.Slot> slots = w.entry.slots;
+        if (slots.isEmpty()) {
+            return;
         }
-        AlertDialog.Builder b = new AlertDialog.Builder(context);
-        b.setTitle("按键方案");
-        b.setSingleChoiceItems(names, current, new DialogInterface.OnClickListener() {
+        FrameLayout scrim = new FrameLayout(context);
+        scrim.setBackgroundColor(0x22000000);
+        scrim.setClickable(true);
+        scrim.setOnClickListener(new View.OnClickListener() {
             @Override
-            public void onClick(DialogInterface dialog, int which) {
-                store.setActiveProfile(profiles.get(which).id);
-                store.save();
-                reload();
-                dialog.dismiss();
+            public void onClick(View v) {
+                dismissListPopup();
             }
         });
-        b.setNeutralButton("新建", new DialogInterface.OnClickListener() {
-            @Override
-            public void onClick(DialogInterface dialog, int which) {
-                promptForProfileName("新建方案", "方案名称", "", new NameCallback() {
-                    @Override
-                    public void onName(String name) {
-                        store.createProfile(name);
-                        store.save();
-                        reload();
-                    }
-                });
-            }
-        });
-        b.setNegativeButton("删除当前", new DialogInterface.OnClickListener() {
-            @Override
-            public void onClick(DialogInterface dialog, int which) {
-                KeyMapProfile a = store.getActiveProfile();
-                if (a != null) {
-                    store.deleteProfile(a.id);
-                    store.save();
-                    reload();
+        root.addView(scrim, new FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
+
+        LinearLayout list = new LinearLayout(context);
+        list.setOrientation(LinearLayout.VERTICAL);
+        GradientDrawable bg = new GradientDrawable();
+        bg.setColor(0xF2202028);
+        bg.setCornerRadius(dp(10));
+        list.setBackground(bg);
+        list.setPadding(dp(6), dp(6), dp(6), dp(6));
+        for (int i = 0; i < slots.size(); i++) {
+            final KeyMapProfile.Slot s = slots.get(i);
+            TextView item = new TextView(context);
+            item.setText(s.label == null || s.label.isEmpty() ? String.valueOf(i + 1) : s.label);
+            item.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
+            item.setTextColor(TEXT);
+            item.setGravity(Gravity.CENTER);
+            item.setPadding(dp(18), dp(8), dp(18), dp(8));
+            item.setOnClickListener(new View.OnClickListener() {
+                @Override
+                public void onClick(View v) {
+                    quickTap(s.codes);
+                    dismissListPopup();
                 }
+            });
+            list.addView(item);
+        }
+        int itemH = dp(40);
+        int listW = dp(96);
+        int listH = itemH * slots.size() + dp(12);
+        int left = clampInt(Math.round(w.entry.x * screenW - listW / 2f), dp(4), Math.max(dp(4), screenW - listW - dp(4)));
+        int top = Math.round(w.entry.y * screenH - w.entry.sizeDp * density / 2f - listH - dp(8));
+        if (top < dp(4)) {
+            top = clampInt(Math.round(w.entry.y * screenH + w.entry.sizeDp * density / 2f + dp(8)), dp(4), Math.max(dp(4), screenH - listH - dp(4)));
+        }
+        FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(listW, listH);
+        lp.leftMargin = left;
+        lp.topMargin = top;
+        root.addView(list, lp);
+        listScrim = scrim;
+        listPopup = list;
+    }
+
+    private void dismissListPopup() {
+        if (listPopup != null) {
+            root.removeView(listPopup);
+            listPopup = null;
+        }
+        if (listScrim != null) {
+            root.removeView(listScrim);
+            listScrim = null;
+        }
+    }
+
+    // ------------------------------------------------------------------------------------
+    // Floating joystick (自由摇杆 左半屏触发)
+    // ------------------------------------------------------------------------------------
+
+    private boolean handleRootTouch(MotionEvent event) {
+        if (editMode || hiddenFlag || allHidden || panel.isOpen()) {
+            return false;
+        }
+        switch (event.getActionMasked()) {
+            case MotionEvent.ACTION_DOWN: {
+                float x = event.getX();
+                float y = event.getY();
+                if (x > screenW * 0.5f) {
+                    return false;
+                }
+                Widget fw = null;
+                for (Widget w : widgets) {
+                    if (w.entry.isWheel() && w.entry.floating) {
+                        fw = w;
+                        break;
+                    }
+                }
+                if (fw == null) {
+                    return false;
+                }
+                floatingWidget = fw;
+                floatingPointerId = event.getPointerId(0);
+                int size = sizePx(fw);
+                floatingMx = clampInt(Math.round(x - size / 2f), 0, Math.max(0, screenW - size));
+                floatingMy = clampInt(Math.round(y - size / 2f), 0, Math.max(0, screenH - size));
+                FrameLayout.LayoutParams lp = (FrameLayout.LayoutParams) fw.view.getLayoutParams();
+                lp.leftMargin = floatingMx;
+                lp.topMargin = floatingMy;
+                fw.view.setLayoutParams(lp);
+                fw.view.setVisibility(View.VISIBLE);
+                ((KeyMapWheelView) fw.view).floatingStart(x - floatingMx, y - floatingMy);
+                return true;
             }
-        });
-        b.setPositiveButton("关闭", null);
-        b.show();
+            case MotionEvent.ACTION_MOVE: {
+                if (floatingWidget == null) {
+                    return false;
+                }
+                int idx = event.findPointerIndex(floatingPointerId);
+                if (idx < 0) {
+                    return false;
+                }
+                float x = event.getX(idx);
+                float y = event.getY(idx);
+                ((KeyMapWheelView) floatingWidget.view).floatingMove(x - floatingMx, y - floatingMy);
+                return true;
+            }
+            case MotionEvent.ACTION_UP:
+            case MotionEvent.ACTION_CANCEL: {
+                if (floatingWidget == null) {
+                    return false;
+                }
+                int idx = event.findPointerIndex(floatingPointerId);
+                if (idx >= 0) {
+                    float x = event.getX(idx);
+                    float y = event.getY(idx);
+                    ((KeyMapWheelView) floatingWidget.view).floatingMove(x - floatingMx, y - floatingMy);
+                }
+                endFloating();
+                return true;
+            }
+            default:
+                return false;
+        }
     }
 
-    private interface NameCallback {
-        void onName(String name);
+    private void endFloating() {
+        if (floatingWidget == null) {
+            return;
+        }
+        if (floatingWidget.view instanceof KeyMapWheelView) {
+            ((KeyMapWheelView) floatingWidget.view).floatingEnd();
+        }
+        Widget w = floatingWidget;
+        floatingWidget = null;
+        floatingPointerId = -1;
+        // restore layout to its configured entry position
+        applyLayout(w);
+        updateVisibility();
     }
 
-    private void promptForProfileName(String title, String hint, String initial, final NameCallback cb) {
+    // ------------------------------------------------------------------------------------
+    // Keyboard text input function
+    // ------------------------------------------------------------------------------------
+
+    private void showKeyboardInputDialog() {
         final EditText et = new EditText(context);
-        et.setSingleLine(true);
-        et.setHint(hint);
-        et.setText(initial);
-        AlertDialog.Builder b = new AlertDialog.Builder(context);
-        b.setTitle(title);
-        b.setView(et);
-        b.setPositiveButton("确定", new DialogInterface.OnClickListener() {
-            @Override
-            public void onClick(DialogInterface dialog, int which) {
-                String n = et.getText().toString().trim();
-                if (n.isEmpty()) {
-                    n = "我的方案";
-                }
-                cb.onName(n);
+        et.setInputType(InputType.TYPE_CLASS_TEXT);
+        et.setHint("输入要发送到电脑的文字");
+        new AlertDialog.Builder(context)
+                .setTitle("键盘输入")
+                .setView(et)
+                .setPositiveButton("发送", new DialogInterface.OnClickListener() {
+                    @Override
+                    public void onClick(DialogInterface dialog, int which) {
+                        sendText(et.getText().toString());
+                    }
+                })
+                .setNegativeButton("取消", null)
+                .show();
+    }
+
+    private void sendText(String s) {
+        if (s == null || s.isEmpty()) {
+            return;
+        }
+        long delay = 0;
+        for (int i = 0; i < s.length(); i++) {
+            char ch = s.charAt(i);
+            final boolean shift;
+            final int code;
+            switch (ch) {
+                case ' ':
+                    shift = false;
+                    code = 0x20;
+                    break;
+                case '\n':
+                    shift = false;
+                    code = 0x0D;
+                    break;
+                case '.':
+                    shift = false;
+                    code = 0xBE;
+                    break;
+                case ',':
+                    shift = false;
+                    code = 0xBC;
+                    break;
+                case '/':
+                    shift = false;
+                    code = 0xBF;
+                    break;
+                case '-':
+                    shift = false;
+                    code = 0xBD;
+                    break;
+                case '=':
+                    shift = false;
+                    code = 0xBB;
+                    break;
+                case ';':
+                    shift = false;
+                    code = 0xBA;
+                    break;
+                case '\'':
+                    shift = false;
+                    code = 0xDE;
+                    break;
+                case '[':
+                    shift = false;
+                    code = 0xDB;
+                    break;
+                case ']':
+                    shift = false;
+                    code = 0xDD;
+                    break;
+                case '\\':
+                    shift = false;
+                    code = 0xDC;
+                    break;
+                case '`':
+                    shift = false;
+                    code = 0xC0;
+                    break;
+                default:
+                    if (ch >= 'a' && ch <= 'z') {
+                        shift = false;
+                        code = Character.toUpperCase(ch);
+                    } else if (ch >= 'A' && ch <= 'Z') {
+                        shift = true;
+                        code = ch;
+                    } else if (ch >= '0' && ch <= '9') {
+                        shift = false;
+                        code = ch;
+                    } else {
+                        continue;
+                    }
+                    break;
             }
-        });
-        b.setNegativeButton("取消", null);
-        b.show();
+            final int vk = code;
+            handler.postDelayed(new Runnable() {
+                @Override
+                public void run() {
+                    if (shift) {
+                        sendKey(0xA0, true);
+                    }
+                    sendKey(vk, true);
+                    sendKey(vk, false);
+                    if (shift) {
+                        sendKey(0xA0, false);
+                    }
+                }
+            }, delay);
+            delay += 25;
+        }
     }
 }

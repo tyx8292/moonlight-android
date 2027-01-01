@@ -143,6 +143,32 @@ public class KeyMapStore {
                             e.y = (float) eo.optDouble("y", 0.5);
                             e.sizeDp = (float) eo.optDouble("size", 48);
                             e.alpha = (float) eo.optDouble("alpha", 0.65);
+                            e.type = eo.optString("type", KeyMapProfile.TYPE_KEY);
+                            e.func = eo.optString("func", "");
+                            JSONArray wa = eo.optJSONArray("wheelCodes");
+                            if (wa != null && wa.length() == 4) {
+                                e.wheelCodes = new int[4];
+                                for (int k = 0; k < 4; k++) {
+                                    e.wheelCodes[k] = wa.getInt(k);
+                                }
+                            }
+                            e.floating = eo.optBoolean("floating", false);
+                            JSONArray sa = eo.optJSONArray("slots");
+                            if (sa != null) {
+                                for (int k = 0; k < sa.length(); k++) {
+                                    JSONObject so = sa.getJSONObject(k);
+                                    KeyMapProfile.Slot slot = new KeyMapProfile.Slot();
+                                    slot.label = so.optString("label", "");
+                                    JSONArray sca = so.optJSONArray("codes");
+                                    if (sca != null) {
+                                        slot.codes = new int[sca.length()];
+                                        for (int m = 0; m < sca.length(); m++) {
+                                            slot.codes[m] = sca.getInt(m);
+                                        }
+                                    }
+                                    e.slots.add(slot);
+                                }
+                            }
                             p.entries.add(e);
                         }
                     }
@@ -183,6 +209,26 @@ public class KeyMapStore {
                     eo.put("y", e.y);
                     eo.put("size", e.sizeDp);
                     eo.put("alpha", e.alpha);
+                    eo.put("type", e.type);
+                    eo.put("func", e.func);
+                    JSONArray wa = new JSONArray();
+                    for (int c : e.wheelCodes) {
+                        wa.put(c);
+                    }
+                    eo.put("wheelCodes", wa);
+                    eo.put("floating", e.floating);
+                    JSONArray sa = new JSONArray();
+                    for (KeyMapProfile.Slot s : e.slots) {
+                        JSONObject so = new JSONObject();
+                        so.put("label", s.label);
+                        JSONArray sca = new JSONArray();
+                        for (int c : s.codes) {
+                            sca.put(c);
+                        }
+                        so.put("codes", sca);
+                        sa.put(so);
+                    }
+                    eo.put("slots", sa);
                     ea.put(eo);
                 }
                 po.put("entries", ea);

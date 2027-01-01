@@ -24,6 +24,7 @@ public class KeyMapButtonView extends View {
     private Listener listener;
     private boolean editMode = false;
     private boolean pressed = false;
+    private boolean selected = false;
 
     private float downRawX, downRawY;
     private float prevRawX, prevRawY;
@@ -55,6 +56,12 @@ public class KeyMapButtonView extends View {
     public void setEditMode(boolean editMode) {
         this.editMode = editMode;
         this.pressed = false;
+        this.selected = false;
+        invalidate();
+    }
+
+    public void setSelectedState(boolean selected) {
+        this.selected = selected;
         invalidate();
     }
 
@@ -103,8 +110,8 @@ public class KeyMapButtonView extends View {
 
         if (editMode) {
             paint.setStyle(Paint.Style.STROKE);
-            paint.setColor(0xFFFFB300);
-            paint.setStrokeWidth(2f * density);
+            paint.setColor(selected ? 0xFF3D7BFF : 0xFFFFB300);
+            paint.setStrokeWidth((selected ? 2.5f : 2f) * density);
             paint.setPathEffect(new DashPathEffect(new float[]{4f * density, 3f * density}, 0));
             canvas.drawCircle(cx, cy, r, paint);
             paint.setPathEffect(null);
