@@ -594,11 +594,16 @@ public class VirtualKeyboardPanel {
             tab.setOrientation(LinearLayout.VERTICAL);
             tab.setGravity(Gravity.CENTER);
             TextView t = text(names[i], 13, active ? BLUE : SUB, active);
-            tab.addView(t);
+            t.setGravity(Gravity.CENTER);
+            LinearLayout.LayoutParams labelLp = new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+            labelLp.gravity = Gravity.CENTER;
+            tab.addView(t, labelLp);
             View line = new View(context);
             line.setBackgroundColor(BLUE);
             LinearLayout.LayoutParams llp = new LinearLayout.LayoutParams(dp(30), dp(3));
-            llp.topMargin = dp(3);
+            llp.gravity = Gravity.CENTER;
+            llp.topMargin = dp(5);
             line.setLayoutParams(llp);
             line.setVisibility(active ? View.VISIBLE : View.INVISIBLE);
             tab.addView(line);
@@ -793,9 +798,9 @@ public class VirtualKeyboardPanel {
                     onFuncCard(idx);
                 }
             });
-            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, 0, 1f);
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                    0, LinearLayout.LayoutParams.MATCH_PARENT, 1f);
             lp.setMargins(dp(4), 0, dp(4), dp(6));
-            lp.height = 0;
             row1.addView(card, lp);
         }
         col.addView(row1, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f));
@@ -819,9 +824,9 @@ public class VirtualKeyboardPanel {
                     onFuncCard(4 + idx);
                 }
             });
-            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, 0, 1f);
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                    0, LinearLayout.LayoutParams.MATCH_PARENT, 1f);
             lp.setMargins(dp(4), dp(2), dp(4), 0);
-            lp.height = 0;
             row2.addView(card, lp);
         }
         col.addView(row2, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1.15f));
