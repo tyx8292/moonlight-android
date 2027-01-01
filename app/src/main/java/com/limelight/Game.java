@@ -524,7 +524,15 @@ public class Game extends Activity implements SurfaceHolder.Callback,
             // Floating virtual mouse widget (small icon <-> big mouse)
             virtualMouseOverlay = new VirtualMouseOverlay(this, conn, (FrameLayout)streamView.getParent());
             virtualMouseOverlay.show();
-            Toast.makeText(this, "虚拟鼠标悬浮控件已启用：屏幕右侧的小圆图标", Toast.LENGTH_SHORT).show();
+            // Delayed so the toast is not swallowed by connection dialogs/messages
+            streamView.postDelayed(new Runnable() {
+                @Override
+                public void run() {
+                    if (!isFinishing() && virtualMouseOverlay != null) {
+                        Toast.makeText(Game.this, "虚拟鼠标已启用：看屏幕右侧的小圆图标", Toast.LENGTH_LONG).show();
+                    }
+                }
+            }, 1500);
         }
 
         if (prefConfig.keyMapping) {
