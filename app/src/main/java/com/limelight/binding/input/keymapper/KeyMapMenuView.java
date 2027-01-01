@@ -6,6 +6,7 @@ import android.graphics.Canvas;
 import android.graphics.DashPathEffect;
 import android.graphics.Paint;
 import android.graphics.Path;
+import android.graphics.RectF;
 import android.view.MotionEvent;
 import android.view.View;
 
@@ -110,102 +111,89 @@ public class KeyMapMenuView extends View {
             return;
         }
         float cx = w / 2f, cy = h / 2f;
-        float r = Math.min(w, h) / 2f - 1.5f * density;
         float alpha = Math.max(0.15f, Math.min(1f, entry.alpha));
-        int n = slotCount();
+        boolean isWheel = KeyMapProfile.FUNC_WHEEL_MENU.equals(entry.func);
+        int bodyColor = (((int) (Math.min(1f, alpha * 0.72f) * 255)) << 24) | 0x14141B;
+        float strokeAlpha = Math.min(1f, Math.max(alpha, 0.5f)) * 230;
 
-        paint.setStyle(Paint.Style.FILL);
-        paint.setColor((((int) (Math.min(1f, alpha * 0.62f) * 255)) << 24) | 0x101016);
-        canvas.drawCircle(cx, cy, r, paint);
+        if (isWheel) {
+            // 操作轮盘收起态：只有一个小圆，里面是 × 图标；按住后才展开大轮盘
+            float r = Math.min(w, h) / 2f - 1.5f * density;
+            paint.setStyle(Paint.Style.FILL);
+            paint.setColor(bodyColor);
+            canvas.drawCircle(cx, cy, r, paint);
 
-        float inner = r * 0.30f;
-        if (n >= 2) {
-            for (int i = 0; i < n; i++) {
-                double start = Math.toRadians(-90 + i * 360.0 / n);
-                double end = Math.toRadians(-90 + (i + 1) * 360.0 / n);
-                if (expanded && i == hovered) {
-                    path.reset();
-                    path.moveTo(cx + inner * (float) Math.cos(start), cy + inner * (float) Math.sin(start));
-                    path.arcTo(cx - r, cy - r, cx + r, cy + r,
-                            (float) Math.toDegrees(start), (float) Math.toDegrees(end - start), false);
-                    path.lineTo(cx + inner * (float) Math.cos(end), cy + inner * (float) Math.sin(end));
-                    path.arcTo(cx - inner, cy - inner, cx + inner, cy + inner,
-                            (float) Math.toDegrees(end), -(float) Math.toDegrees(end - start), false);
-                    path.close();
-                    paint.setStyle(Paint.Style.FILL);
-                    paint.setColor(0x553D7BFF);
-                    canvas.drawPath(path, paint);
-                }
-                // divider
+            paint.setStyle(Paint.Style.STROKE);
+            paint.setStrokeWidth(2f * density);
+            paint.setColor(0xFF3D7BFF);
+            paint.setAlpha((int) strokeAlpha);
+            canvas.drawCircle(cx, cy, r, paint);
+            paint.setAlpha(255);
+
+            paint.setStyle(Paint.Style.STROKE);
+            paint.setStrokeWidth(Math.max(2f * density, r * 0.13f));
+            paint.setStrokeCap(Paint.Cap.ROUND);
+            paint.setColor(0xFFFFFFFF);
+            float k = r * 0.34f;
+            canvas.drawLine(cx - k, cy - k, cx + k, cy + k, paint);
+            canvas.drawLine(cx + k, cy - k, cx - k, cy + k, paint);
+
+            if (editMode) {
                 paint.setStyle(Paint.Style.STROKE);
-                paint.setStrokeWidth(1.2f * density);
-                paint.setColor(0x55FFFFFF);
-                canvas.drawLine(cx + inner * (float) Math.cos(start), cy + inner * (float) Math.sin(start),
-                        cx + r * (float) Math.cos(start), cy + r * (float) Math.sin(start), paint);
-            }
-            // slot labels
-            for (int i = 0; i < n; i++) {
-                double mid = Math.toRadians(-90 + (i + 0.5) * 360.0 / n);
-                float tr = r * 0.68f;
-                float tx = cx + tr * (float) Math.cos(mid);
-                float ty = cy + tr * (float) Math.sin(mid);
-                String label = entry.slots.get(i).label;
-                if (label == null || label.isEmpty()) {
-                    label = String.valueOf(i + 1);
-                }
-                boolean hot = expanded && i == hovered;
-                paint.setStyle(Paint.Style.FILL);
-                paint.setColor(hot ? 0xFF9CC2FF : 0xFFFFFFFF);
-                paint.setTextAlign(Paint.Align.CENTER);
-                paint.setTextSize(r * 0.24f);
-                float maxW = r * 0.52f;
-                float m = paint.measureText(label);
-                if (m > maxW && m > 0) {
-                    paint.setTextSize(r * 0.24f * maxW / m);
-                }
-                Paint.FontMetrics fm = paint.getFontMetrics();
-                canvas.drawText(label, tx, ty - (fm.ascent + fm.descent) / 2f, paint);
+                paint.setColor(selected ? 0xFF3D7BFF : 0xFFFFB300);
+                paint.setStrokeWidth((selected ? 2.5f : 2f) * density);
+                paint.setPathEffect(new DashPathEffect(new float[]{5f * density, 4f * density}, 0));
+                canvas.drawCircle(cx, cy, r + 1.5f * density, paint);
+                paint.setPathEffect(null);
             }
         } else {
+            // 收纳盒收起态：方形圆角收纳盒图标，不显示内部按键
+            float side = Math.min(w, h) - 3f * density;
+            float left = cx - side / 2f, top = cy - side / 2f;
+            float corner = side * 0.20f;
+            RectF box = new RectF(left, top, left + side, top + side);
             paint.setStyle(Paint.Style.FILL);
-            paint.setColor(0xFFFFFFFF);
-            paint.setTextAlign(Paint.Align.CENTER);
-            paint.setTextSize(r * 0.34f);
-            Paint.FontMetrics fm = paint.getFontMetrics();
-            canvas.drawText(entry.label == null ? "" : entry.label, cx, cy - (fm.ascent + fm.descent) / 2f, paint);
-        }
-
-        // Blue outer ring
-        paint.setStyle(Paint.Style.STROKE);
-        paint.setStrokeWidth(2f * density);
-        paint.setColor(0xFF3D7BFF);
-        paint.setAlpha((int) (Math.min(1f, Math.max(alpha, 0.5f)) * 220));
-        canvas.drawCircle(cx, cy, r, paint);
-        paint.setAlpha(255);
-
-        // Center button with X
-        paint.setStyle(Paint.Style.FILL);
-        paint.setColor(0xCC25252C);
-        canvas.drawCircle(cx, cy, inner, paint);
-        paint.setStyle(Paint.Style.STROKE);
-        paint.setStrokeWidth(1.2f * density);
-        paint.setColor(0x66FFFFFF);
-        canvas.drawCircle(cx, cy, inner, paint);
-        paint.setStyle(Paint.Style.STROKE);
-        paint.setStrokeWidth(Math.max(1.8f * density, inner * 0.12f));
-        paint.setColor(0xFFFFFFFF);
-        paint.setStrokeCap(Paint.Cap.ROUND);
-        float k = inner * 0.34f;
-        canvas.drawLine(cx - k, cy - k, cx + k, cy + k, paint);
-        canvas.drawLine(cx + k, cy - k, cx - k, cy + k, paint);
-
-        if (editMode) {
+            paint.setColor(bodyColor);
+            canvas.drawRoundRect(box, corner, corner, paint);
             paint.setStyle(Paint.Style.STROKE);
-            paint.setColor(selected ? 0xFF3D7BFF : 0xFFFFB300);
-            paint.setStrokeWidth((selected ? 2.5f : 2f) * density);
-            paint.setPathEffect(new DashPathEffect(new float[]{5f * density, 4f * density}, 0));
-            canvas.drawCircle(cx, cy, r, paint);
-            paint.setPathEffect(null);
+            paint.setStrokeWidth(2f * density);
+            paint.setColor(0xFF3D7BFF);
+            paint.setAlpha((int) strokeAlpha);
+            canvas.drawRoundRect(box, corner, corner, paint);
+            paint.setAlpha(255);
+
+            // 盒盖横条 + 2x2 分格，表现收纳盒
+            float lidW = side * 0.54f;
+            float lidH = Math.max(2f * density, side * 0.065f);
+            float lidY = top + side * 0.20f;
+            paint.setStyle(Paint.Style.FILL);
+            paint.setColor(0xFFDCE2F5);
+            canvas.drawRoundRect(new RectF(cx - lidW / 2f, lidY, cx + lidW / 2f, lidY + lidH),
+                    lidH / 2f, lidH / 2f, paint);
+
+            float cellArea = side * 0.50f;
+            float gap = Math.max(1.5f * density, cellArea * 0.10f);
+            float cell = (cellArea - gap) / 2f;
+            float gridTop = top + side * 0.36f;
+            float gridLeft = cx - cellArea / 2f;
+            for (int row = 0; row < 2; row++) {
+                for (int col = 0; col < 2; col++) {
+                    float x = gridLeft + col * (cell + gap);
+                    float y = gridTop + row * (cell + gap);
+                    RectF cr = new RectF(x, y, x + cell, y + cell);
+                    paint.setColor(0xFFEFF2FF);
+                    canvas.drawRoundRect(cr, cell * 0.22f, cell * 0.22f, paint);
+                }
+            }
+
+            if (editMode) {
+                paint.setStyle(Paint.Style.STROKE);
+                paint.setColor(selected ? 0xFF3D7BFF : 0xFFFFB300);
+                paint.setStrokeWidth((selected ? 2.5f : 2f) * density);
+                paint.setPathEffect(new DashPathEffect(new float[]{5f * density, 4f * density}, 0));
+                canvas.drawRoundRect(box, corner, corner, paint);
+                paint.setPathEffect(null);
+            }
         }
     }
 

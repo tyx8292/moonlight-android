@@ -210,6 +210,17 @@ public class KeyMapOverlay {
         }
 
         @Override
+        public void onRemoveEntries(List<KeyMapProfile.Entry> toRemove) {
+            KeyMapProfile p = store.getActiveProfile();
+            if (p == null || toRemove == null || toRemove.isEmpty()) {
+                return;
+            }
+            p.entries.removeAll(toRemove);
+            store.save();
+            reload();
+        }
+
+        @Override
         public void onEntryUpdated(KeyMapProfile.Entry e) {
             store.save();
             reload();
@@ -1067,7 +1078,7 @@ public class KeyMapOverlay {
             return new float[]{80, 105, 130, 155, 185};
         }
         if (e.isFunc(KeyMapProfile.FUNC_WHEEL_MENU)) {
-            return new float[]{90, 110, 130, 155, 180};
+            return new float[]{44, 52, 60, 70, 82};
         }
         if (e.isFunc()) {
             return new float[]{42, 50, 58, 68, 80};

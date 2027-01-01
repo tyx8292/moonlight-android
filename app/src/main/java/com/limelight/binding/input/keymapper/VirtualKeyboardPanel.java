@@ -35,6 +35,8 @@ public class VirtualKeyboardPanel {
 
         void onAddEntry(KeyMapProfile.Entry e);
 
+        void onRemoveEntries(List<KeyMapProfile.Entry> entries);
+
         void onEntryUpdated(KeyMapProfile.Entry e);
 
         void onClosed();
@@ -1174,12 +1176,16 @@ public class VirtualKeyboardPanel {
             }
             listener.onEntryUpdated(editingMenu);
         } else {
+            // 操作轮盘：被选中的单独按键移入轮盘后，不再保留在主屏方案中
+            if (isWheel && !picked.isEmpty()) {
+                listener.onRemoveEntries(new ArrayList<>(picked));
+            }
             List<KeyMapProfile.Entry> list = listener.entries();
             int n = list == null ? 0 : list.size();
             String label = isWheel ? "操作轮盘" : "收纳盒";
             KeyMapProfile.Entry e = KeyMapProfile.Entry.func(
                     isWheel ? KeyMapProfile.FUNC_WHEEL_MENU : KeyMapProfile.FUNC_LIST_MENU,
-                    label, 0.55f + (n % 3) * 0.05f, 0.50f, isWheel ? 130f : 64f, 0.72f);
+                    label, 0.55f + (n % 3) * 0.05f, 0.50f, isWheel ? 56f : 64f, 0.72f);
             for (KeyMapProfile.Slot s : editSlots) {
                 e.slots.add(s.copy());
             }
