@@ -88,6 +88,7 @@ public class KeyMapOverlay {
     private View listScrim = null;
     private View listPopup = null;
     private KeyMapRadialMenuView radialMenu = null;
+    private boolean radialPreview = false;
 
     private static class Widget {
         KeyMapProfile.Entry entry;
@@ -903,7 +904,11 @@ public class KeyMapOverlay {
                 @Override
                 public void onClick(View v) {
                     if (e.isFunc(KeyMapProfile.FUNC_WHEEL_MENU)) {
-                        showRadialMenu(w);
+                        if (radialMenu != null && radialPreview) {
+                            dismissRadialMenu();
+                        } else {
+                            showRadialMenu(w, true);
+                        }
                     } else {
                         showStorageBox(w);
                     }
@@ -956,6 +961,7 @@ public class KeyMapOverlay {
                     e.sizeDp = sizeSteps[progress];
                     applyLayout(w);
                     setSelectedVisual(w, true);
+                    refreshRadialPreview(w);
                 }
             }
 
@@ -978,6 +984,7 @@ public class KeyMapOverlay {
                     e.sizeDp = sizeSteps[sizeIdx[0]];
                     applyLayout(w);
                     setSelectedVisual(w, true);
+                    refreshRadialPreview(w);
                     store.save();
                 }
             }
@@ -990,6 +997,7 @@ public class KeyMapOverlay {
                     e.sizeDp = sizeSteps[sizeIdx[0]];
                     applyLayout(w);
                     setSelectedVisual(w, true);
+                    refreshRadialPreview(w);
                     store.save();
                 }
             }
@@ -1075,6 +1083,7 @@ public class KeyMapOverlay {
                     expandVal.setText(String.valueOf(progress + 1));
                     if (fromUser) {
                         e.expandedScale = expandSteps[progress];
+                        refreshRadialPreview(w);
                     }
                 }
 
@@ -1093,6 +1102,7 @@ public class KeyMapOverlay {
                     if (expandIdx[0] > 0) {
                         expandSb.setProgress(expandIdx[0] - 1);
                         e.expandedScale = expandSteps[expandIdx[0]];
+                        refreshRadialPreview(w);
                         store.save();
                     }
                 }
@@ -1103,6 +1113,7 @@ public class KeyMapOverlay {
                     if (expandIdx[0] < expandSteps.length - 1) {
                         expandSb.setProgress(expandIdx[0] + 1);
                         e.expandedScale = expandSteps[expandIdx[0]];
+                        refreshRadialPreview(w);
                         store.save();
                     }
                 }
@@ -1598,40 +1609,74 @@ public class KeyMapOverlay {
         return rawY - loc[1];
     }
 
+    private float[] radialGeometry(KeyMapProfile.Entry e) {
+        float scale = e.expandedScale > 0 ? e.expandedScale : 1f;
+        float shortSide = Math.min(screenW, screenH);
+        float radius = Math.min(shortSide * 0.36f * scale, shortSide * 0.47f);
+        float minC = radius + dp(8);
+        float cx = clamp(e.x * screenW, minC, Math.max(minC, screenW - minC));
+        float cy = clamp(e.y * screenH, minC, Math.max(minC, screenH - minC));
+        return new float[]{cx, cy, radius};
+    }
+
     private void showRadialMenu(final Widget w) {
+        showRadialMenu(w, false);
+    }
+
+    private void showRadialMenu(final Widget w, boolean preview) {
+        if (preview && radialMenu != null && radialPreview) {
+            float[] geo = radialGeometry(w.entry);
+            radialMenu.setGeometry(geo[0], geo[1], geo[2]);
+            return;
+        }
         dismissListPopup();
         List<KeyMapProfile.Slot> slots = w.entry.slots;
         if (slots == null || slots.size() < 2) {
             return;
         }
-        float scale = w.entry.expandedScale > 0 ? w.entry.expandedScale : 1f;
-        float radius = Math.min(Math.min(screenW, screenH) * 0.36f * scale,
-                Math.min(screenW, screenH) * 0.47f);
-        float minC = radius + dp(8);
-        float cx = clamp(w.entry.x * screenW, minC, Math.max(minC, screenW - minC));
-        float cy = clamp(w.entry.y * screenH, minC, Math.max(minC, screenH - minC));
-        KeyMapRadialMenuView menu = new KeyMapRadialMenuView(context, slots, cx, cy, radius);
-        menu.setListener(new KeyMapRadialMenuView.Listener() {
-            @Override
-            public void onSlot(int index) {
-                handleMenuSlot(w, index);
-                dismissRadialMenu();
-            }
+        float[] geo = radialGeometry(w.entry);
+        KeyMapRadialMenuView menu = new KeyMapRadialMenuView(context, slots, geo[0], geo[1], geo[2]);
+        radialPreview = preview;
+        if (preview) {
+            // Edit-mode preview must never steal touches from the config bar
+            menu.setClickable(false);
+            menu.setFocusable(false);
+        } else {
+            menu.setListener(new KeyMapRadialMenuView.Listener() {
+                @Override
+                public void onSlot(int index) {
+                    handleMenuSlot(w, index);
+                    dismissRadialMenu();
+                }
 
-            @Override
-            public void onDismiss() {
-                dismissRadialMenu();
-            }
-        });
+                @Override
+                public void onDismiss() {
+                    dismissRadialMenu();
+                }
+            });
+        }
         root.addView(menu, new FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
         radialMenu = menu;
+        if (preview) {
+            editBar.bringToFront();
+            configPanel.bringToFront();
+        }
+    }
+
+    /** Keep the live edit-mode preview in sync with size changes without re-adding a view. */
+    private void refreshRadialPreview(Widget w) {
+        if (radialMenu != null && radialPreview && w != null) {
+            showRadialMenu(w, true);
+        }
     }
 
     private void dismissRadialMenu() {
-        if (radialMenu != null) {
-            root.removeView(radialMenu);
-            radialMenu = null;
+        KeyMapRadialMenuView m = radialMenu;
+        radialMenu = null;
+        radialPreview = false;
+        if (m != null && m.getParent() == root) {
+            root.removeView(m);
         }
     }
 

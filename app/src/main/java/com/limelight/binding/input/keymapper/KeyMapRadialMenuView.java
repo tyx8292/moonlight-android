@@ -26,7 +26,7 @@ public class KeyMapRadialMenuView extends View {
     private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Path path = new Path();
     private final List<KeyMapProfile.Slot> slots;
-    private final float cx, cy, r;
+    private float cx, cy, r;
     private Listener listener;
     private int hovered = -1;
     private float downX, downY;
@@ -45,6 +45,14 @@ public class KeyMapRadialMenuView extends View {
 
     public void setListener(Listener l) {
         this.listener = l;
+    }
+
+    /** Resize/reposition in place (used by edit-mode size preview). */
+    public void setGeometry(float cx, float cy, float r) {
+        this.cx = cx;
+        this.cy = cy;
+        this.r = r;
+        invalidate();
     }
 
     public void feedMove(float x, float y) {
@@ -164,6 +172,9 @@ public class KeyMapRadialMenuView extends View {
     @SuppressLint("ClickableViewAccessibility")
     @Override
     public boolean onTouchEvent(MotionEvent event) {
+        if (!isClickable()) {
+            return false;
+        }
         float x = event.getX(), y = event.getY();
         switch (event.getActionMasked()) {
             case MotionEvent.ACTION_DOWN:
