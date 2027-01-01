@@ -40,7 +40,7 @@ public class VirtualMouseOverlay {
 
     private static final float CURSOR_SCALE = 1.8f;
     private static final short WHEEL_STEP = 120;
-    private static final long BODY_LONG_PRESS_MS = 420;
+    private static final long BODY_LONG_PRESS_MS = 360;
     private static final long WHEEL_REPEAT_START_MS = 450;
     private static final long WHEEL_REPEAT_INTERVAL_MS = 90;
 
@@ -359,6 +359,7 @@ public class VirtualMouseOverlay {
     private static final int REGION_WHEEL_DOWN = 5;
     private static final int REGION_BODY = 6;
     private static final int REGION_CLOSE = 7;
+    private static final int REGION_DRAG = 8;      // bottom grip or transparent padding: drag widget
 
     private static final int MODE_NONE = 0;
     private static final int MODE_BUTTON = 1;
@@ -381,6 +382,7 @@ public class VirtualMouseOverlay {
         private float vLineX;
         private final RectF wheelBox = new RectF();
         private final RectF middleBox = new RectF();
+        private final RectF gripBox = new RectF();
         private float closeR;
 
         private int pressedRegion = REGION_NONE;
@@ -404,14 +406,18 @@ public class VirtualMouseOverlay {
             }
         };
 
+        private void beginWidgetDrag() {
+            FrameLayout.LayoutParams lp = (FrameLayout.LayoutParams) padView.getLayoutParams();
+            startLeft = lp.leftMargin;
+            startTop = lp.topMargin;
+        }
+
         private final Runnable bodyLongPress = new Runnable() {
             @Override
             public void run() {
                 if (mode == MODE_UNDECIDED) {
                     mode = MODE_WIDGET_DRAG;
-                    FrameLayout.LayoutParams lp = (FrameLayout.LayoutParams) padView.getLayoutParams();
-                    startLeft = lp.leftMargin;
-                    startTop = lp.topMargin;
+                    beginWidgetDrag();
                 }
             }
         };
@@ -444,6 +450,8 @@ public class VirtualMouseOverlay {
             wheelBox.set(S * 0.355f, H * 0.100f, S * 0.620f, H * 0.378f);
             middleBox.set(S * 0.390f, H * 0.455f, S * 0.620f, H * 0.630f);
             closeR = S * 0.085f;
+            // Generous touch area around the bottom-center drag grip
+            gripBox.set(S * 0.30f, H - S * 0.16f, S * 0.70f, H);
         }
 
         void resetState() {
@@ -481,7 +489,12 @@ public class VirtualMouseOverlay {
                 return REGION_CLOSE;
             }
             if (lx < 0 || lx > S || ly < 0 || ly > H) {
-                return REGION_NONE;
+                // Transparent padding around the pad also drags the whole widget
+                return REGION_DRAG;
+            }
+            if (gripBox.contains(lx, ly)) {
+                // Bottom-center grip: press & drag to move the widget
+                return REGION_DRAG;
             }
             if (wheelBox.contains(lx, ly)) {
                 return ly < wheelBox.centerY() ? REGION_WHEEL_UP : REGION_WHEEL_DOWN;
@@ -612,6 +625,17 @@ public class VirtualMouseOverlay {
             paint.setColor(0xFF8C8C8C);
             canvas.drawRoundRect(padRect, radius, radius, paint);
 
+            // Drag grip at the bottom center: press & drag here (or on the outer padding)
+            // to move the widget. Also long-press the lower body works.
+            paint.setStyle(Paint.Style.FILL);
+            paint.setColor((pressedRegion == REGION_DRAG && mode != MODE_NONE)
+                    ? 0xFF6E6E8A : 0xFF9C9CB8);
+            float gw = S * 0.20f;
+            float gh = S * 0.030f;
+            float gy = H - S * 0.058f;
+            canvas.drawRoundRect(new RectF(S / 2f - gw / 2f, gy - gh / 2f,
+                    S / 2f + gw / 2f, gy + gh / 2f), gh / 2f, gh / 2f, paint);
+
             canvas.restore();
 
             // Close (X) button at top-right corner of the pad, drawn in view coordinates
@@ -678,6 +702,11 @@ public class VirtualMouseOverlay {
                             mode = MODE_UNDECIDED;
                             handler.postDelayed(bodyLongPress, BODY_LONG_PRESS_MS);
                             break;
+                        case REGION_DRAG:
+                            // Immediate drag via the bottom grip or the outer padding
+                            mode = MODE_WIDGET_DRAG;
+                            beginWidgetDrag();
+                            break;
                     }
                     invalidate();
                     return true;
@@ -693,7 +722,7 @@ public class VirtualMouseOverlay {
                     if (mode == MODE_UNDECIDED) {
                         float totalDx = x - downLocalX;
                         float totalDy = y - downLocalY;
-                        if (Math.hypot(totalDx, totalDy) > Math.max(touchSlop, S * 0.03f)) {
+                        if (Math.hypot(totalDx, totalDy) > Math.max(touchSlop, S * 0.06f)) {
                             handler.removeCallbacks(bodyLongPress);
                             mode = MODE_CURSOR;
                         }
