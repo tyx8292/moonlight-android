@@ -108,7 +108,7 @@ public class KeyMapOverlay {
         editToggle.setBackgroundResource(R.drawable.ic_settings);
         editToggle.setAlpha(0.25f);
         editToggle.setFocusable(false);
-        int toggleSize = (int) (screenH * 0.06f);
+        int toggleSize = (int) (screenH * 0.08f);
         toggleParams = new FrameLayout.LayoutParams(toggleSize, toggleSize);
         toggleParams.leftMargin = Math.round(15 * density);
         toggleParams.topMargin = Math.round(15 * density) + toggleSize + Math.round(8 * density);
@@ -202,7 +202,7 @@ public class KeyMapOverlay {
         screenH = h;
 
         if (toggleParams != null) {
-            int toggleSize = (int) (screenH * 0.06f);
+            int toggleSize = (int) (screenH * 0.08f);
             toggleParams.width = toggleSize;
             toggleParams.height = toggleSize;
             toggleParams.leftMargin = Math.round(15 * density);
