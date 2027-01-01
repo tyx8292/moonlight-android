@@ -163,7 +163,7 @@ public class VirtualMouseOverlay {
         float padS = Math.max(minDim * 0.26f, 72 * density); // pad width without close-button padding
         // Width = close-button padding + visible pad + cursor lane (the pointer sits
         // outside the pad, in its own lane to the left, and never overlaps it).
-        padWidth = Math.round(padS * (1.20f + 0.28f));
+        padWidth = Math.round(padS * (1.20f + 0.21f));
         padHeight = Math.round(padS * 1.12f + padS * 0.20f);
     }
 
@@ -669,8 +669,8 @@ public class VirtualMouseOverlay {
                 return;
             }
             // view width = cursor lane (0.28*S) + pad padding + visible pad (1.20*S in total for the pad part)
-            S = getWidth() / 1.48f;
-            outX = S * 0.28f;
+            S = getWidth() / 1.41f;
+            outX = S * 0.21f;
             xp = S * 0.10f;
             H = S * 1.12f;
             radius = S * 0.24f;
@@ -689,7 +689,7 @@ public class VirtualMouseOverlay {
                 return xp;
             }
             // Pad view width is 1.48 * S and xp is 0.10 * S
-            return padWidth / 14.8f;
+            return padWidth / 14.1f;
         }
 
         void resetState() {
@@ -881,7 +881,7 @@ public class VirtualMouseOverlay {
 
         private void drawVirtualPointer(Canvas canvas, float tipX, float tipY) {
             // Classic arrow cursor, designed in a 12 x 19 box with the tip at (0, 0).
-            float h = S * 0.38f;      // pointer height
+            float h = S * 0.27f;      // pointer height
             float u = h / 19f;
 
             arrowPath.reset();
