@@ -78,6 +78,8 @@ import android.view.View.OnTouchListener;
 import android.view.Window;
 import android.view.WindowManager;
 import android.widget.FrameLayout;
+import com.limelight.binding.input.textinput.CaretBlinkDetector;
+import com.limelight.binding.input.textinput.RemoteKeyboard;
 import android.view.inputmethod.InputMethodManager;
 import android.widget.TextView;
 import android.widget.Toast;
@@ -117,6 +119,11 @@ public class Game extends Activity implements SurfaceHolder.Callback,
     private VirtualController virtualController;
     private VirtualMouseOverlay virtualMouseOverlay;
     private KeyMapOverlay keyMapOverlay;
+    private RemoteKeyboard remoteKeyboard;
+    private CaretBlinkDetector caretDetector;
+    private float tapDownX, tapDownY;
+    private long tapDownTime;
+    private boolean tapValid = false;
 
     private PreferenceConfiguration prefConfig;
     private SharedPreferences tombstonePrefs;
@@ -540,6 +547,30 @@ public class Game extends Activity implements SurfaceHolder.Callback,
             keyMapOverlay = new KeyMapOverlay(this, conn, (FrameLayout)streamView.getParent(), streamView);
         }
 
+        // Android soft keyboard bridge: typing in the remote text field uses the phone's IME
+        remoteKeyboard = new RemoteKeyboard(this, conn, (FrameLayout)streamView.getParent());
+        if (prefConfig.autoKeyboard) {
+            caretDetector = new CaretBlinkDetector(streamView);
+            if (virtualMouseOverlay != null) {
+                virtualMouseOverlay.setClickCallback(new VirtualMouseOverlay.ClickCallback() {
+                    @Override
+                    public void onLeftClick(float streamX, float streamY) {
+                        onStreamClick(streamX, streamY);
+                    }
+                });
+            }
+        }
+        if (keyMapOverlay != null) {
+            keyMapOverlay.setShowKeyboardCallback(new Runnable() {
+                @Override
+                public void run() {
+                    if (remoteKeyboard != null) {
+                        remoteKeyboard.show();
+                    }
+                }
+            });
+        }
+
         if (prefConfig.usbDriver) {
             // Start the USB driver
             bindService(new Intent(this, UsbDriverService.class),
@@ -735,6 +766,12 @@ public class Game extends Activity implements SurfaceHolder.Callback,
             }
             if (keyMapOverlay != null) {
                 keyMapOverlay.hide();
+            }
+            if (caretDetector != null) {
+                caretDetector.cancel();
+            }
+            if (remoteKeyboard != null) {
+                remoteKeyboard.hide();
             }
 
             performanceOverlayView.setVisibility(View.GONE);
@@ -1117,6 +1154,14 @@ public class Game extends Activity implements SurfaceHolder.Callback,
             keyMapOverlay.destroy();
             keyMapOverlay = null;
         }
+        if (caretDetector != null) {
+            caretDetector.cancel();
+            caretDetector = null;
+        }
+        if (remoteKeyboard != null) {
+            remoteKeyboard.destroy();
+            remoteKeyboard = null;
+        }
         if (keyboardTranslator != null) {
             InputManager inputManager = (InputManager) getSystemService(Context.INPUT_SERVICE);
             inputManager.unregisterInputDeviceListener(keyboardTranslator);
@@ -1168,6 +1213,12 @@ public class Game extends Activity implements SurfaceHolder.Callback,
         }
         if (keyMapOverlay != null) {
             keyMapOverlay.hide();
+        }
+        if (caretDetector != null) {
+            caretDetector.cancel();
+        }
+        if (remoteKeyboard != null) {
+            remoteKeyboard.hide();
         }
 
         if (conn != null) {
@@ -1589,11 +1640,30 @@ public class Game extends Activity implements SurfaceHolder.Callback,
         }
     }
 
+    /** A click on the remote desktop may have focused a text field; watch for a blinking caret. */
+    private void onStreamClick(float x, float y) {
+        if (caretDetector == null || remoteKeyboard == null || remoteKeyboard.isShowing()) {
+            return;
+        }
+        caretDetector.start(x, y, new Runnable() {
+            @Override
+            public void run() {
+                if (remoteKeyboard != null && !isFinishing() && !isHidingOverlays) {
+                    remoteKeyboard.show();
+                }
+            }
+        });
+    }
+
     @Override
     public void toggleKeyboard() {
         LimeLog.info("Toggling keyboard overlay");
-        InputMethodManager inputManager = (InputMethodManager) getSystemService(Context.INPUT_METHOD_SERVICE);
-        inputManager.toggleSoftInput(0, 0);
+        if (remoteKeyboard != null) {
+            remoteKeyboard.toggle();
+        } else {
+            InputMethodManager inputManager = (InputMethodManager) getSystemService(Context.INPUT_METHOD_SERVICE);
+            inputManager.toggleSoftInput(0, 0);
+        }
     }
 
     private byte getLiTouchTypeFromEvent(MotionEvent event) {
@@ -2145,10 +2215,24 @@ public class Game extends Activity implements SurfaceHolder.Callback,
                     for (TouchContext touchContext : touchContextMap) {
                         touchContext.setPointerCount(event.getPointerCount());
                     }
+                    if (event.getActionMasked() == MotionEvent.ACTION_DOWN && event.getPointerCount() == 1) {
+                        tapDownX = eventX;
+                        tapDownY = eventY;
+                        tapDownTime = event.getEventTime();
+                        tapValid = true;
+                    } else {
+                        tapValid = false;
+                    }
                     context.touchDownEvent(eventX, eventY, event.getEventTime(), true);
                     break;
                 case MotionEvent.ACTION_POINTER_UP:
                 case MotionEvent.ACTION_UP:
+                    if (event.getActionMasked() == MotionEvent.ACTION_UP && event.getPointerCount() == 1 &&
+                            tapValid && event.getEventTime() - tapDownTime < 300 &&
+                            Math.hypot(eventX - tapDownX, eventY - tapDownY) < 24) {
+                        onStreamClick(eventX, eventY);
+                    }
+                    tapValid = false;
                     if (event.getPointerCount() == 1 &&
                             (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU || (event.getFlags() & MotionEvent.FLAG_CANCELED) == 0)) {
                         // All fingers up
@@ -2178,6 +2262,7 @@ public class Game extends Activity implements SurfaceHolder.Callback,
                     }
                     break;
                 case MotionEvent.ACTION_MOVE:
+                    tapValid = false;
                     // ACTION_MOVE is special because it always has actionIndex == 0
                     // We'll call the move handlers for all indexes manually
 

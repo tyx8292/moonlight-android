@@ -205,6 +205,8 @@
     <string name="summary_checkbox_virtual_mouse">When enabled, a dark round icon appears at the right edge of the screen in-stream. Tap it to expand the big mouse: the remote pointer sits on the top-left corner of the mouse and moves with it (drag the body to move it; the body tap is a left click; left/right/middle buttons and the scroll wheel work as labeled). Dragging to the screen edge pans the picture so every corner of the remote desktop stays reachable; tapping the X collapses it and re-centers the picture. Note: independent from "Enable key mapping" (the gear at the top-left).</string>
     <string name="title_checkbox_key_mapping">Enable key mapping (gear at the top-left)</string>
     <string name="summary_checkbox_key_mapping">Show on-screen buttons that map touches to keyboard keys, combos, mouse buttons or wheel. Tap the gear at the top-left in-stream to edit the layout and plans.</string>
+    <string name="title_checkbox_auto_keyboard">Show Android keyboard when a text field is focused</string>
+    <string name="summary_checkbox_auto_keyboard">When enabled, clicking a text box on the remote PC and seeing its blinking caret automatically opens the Android soft keyboard; typing is sent to the remote PC (including Chinese text).</string>
 
     <string name="category_on_screen_controls_settings">On-screen Controls Settings</string>
     <string name="title_checkbox_show_onscreen_controls">Show on-screen controls</string>

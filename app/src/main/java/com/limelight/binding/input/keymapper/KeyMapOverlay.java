@@ -89,6 +89,11 @@ public class KeyMapOverlay {
     private View listPopup = null;
     private KeyMapRadialMenuView radialMenu = null;
     private boolean radialPreview = false;
+    private Runnable showKeyboardCallback = null;
+
+    public void setShowKeyboardCallback(Runnable cb) {
+        this.showKeyboardCallback = cb;
+    }
 
     private static class Widget {
         KeyMapProfile.Entry entry;
@@ -1515,7 +1520,11 @@ public class KeyMapOverlay {
             } else if (e.isFunc(KeyMapProfile.FUNC_RIGHTCLICK)) {
                 rightClickMode = true;
             } else if (e.isFunc(KeyMapProfile.FUNC_KEYBOARD)) {
-                showKeyboardInputDialog();
+                if (showKeyboardCallback != null) {
+                    showKeyboardCallback.run();
+                } else {
+                    showKeyboardInputDialog();
+                }
             } else if (e.isFunc(KeyMapProfile.FUNC_MACRO)) {
                 playMacro(e);
             }

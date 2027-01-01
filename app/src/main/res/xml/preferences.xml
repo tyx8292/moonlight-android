@@ -154,6 +154,11 @@
             android:title="@string/title_checkbox_key_mapping"
             android:summary="@string/summary_checkbox_key_mapping"
             android:defaultValue="false" />
+        <CheckBoxPreference
+            android:key="checkbox_auto_keyboard"
+            android:title="@string/title_checkbox_auto_keyboard"
+            android:summary="@string/summary_checkbox_auto_keyboard"
+            android:defaultValue="true" />
     </PreferenceCategory>
     <PreferenceCategory android:title="@string/category_on_screen_controls_settings"
         android:key="category_onscreen_controls">
