@@ -529,17 +529,16 @@ public class KeyMapOverlay {
         KeyMapProfile.Entry e = w.entry;
         int size = sizePx(w);
         FrameLayout.LayoutParams lp = (FrameLayout.LayoutParams) w.view.getLayoutParams();
-        if (lp == null) {
-            lp = new FrameLayout.LayoutParams(size, size);
-        }
         int left = clampInt(Math.round(e.x * screenW - size / 2f), 0, Math.max(0, screenW - size));
         int top = clampInt(Math.round(e.y * screenH - size / 2f), 0, Math.max(0, screenH - size));
-        if (lp.width != size || lp.height != size || lp.leftMargin != left || lp.topMargin != top) {
-            lp.width = size;
-            lp.height = size;
-            lp.leftMargin = left;
-            lp.topMargin = top;
-            w.view.setLayoutParams(lp);
+        if (lp == null || lp.width != size || lp.height != size
+                || lp.leftMargin != left || lp.topMargin != top) {
+            // Always install a fresh LayoutParams object: reusing one already owned by the
+            // view can skip the layout pass on some devices, leaving the widget stale.
+            FrameLayout.LayoutParams nlp = new FrameLayout.LayoutParams(size, size);
+            nlp.leftMargin = left;
+            nlp.topMargin = top;
+            w.view.setLayoutParams(nlp);
         }
         w.view.invalidate();
     }
@@ -885,20 +884,21 @@ public class KeyMapOverlay {
 
         // Row 2: size + opacity sliders
         final float[] sizeSteps = sizeSteps(e);
-        int sizeIdx = nearestStep(sizeSteps, e.sizeDp);
+        final int[] sizeIdx = {nearestStep(sizeSteps, e.sizeDp)};
         LinearLayout row2 = new LinearLayout(context);
         row2.setOrientation(LinearLayout.HORIZONTAL);
         row2.setGravity(Gravity.CENTER_VERTICAL);
 
         row2.addView(cfgLabel("按键大小"));
-        final TextView sizeVal = cfgLabel(String.valueOf(sizeIdx + 1));
-        SeekBar sizeSb = new SeekBar(context);
+        final TextView sizeVal = cfgLabel(String.valueOf(sizeIdx[0] + 1));
+        final SeekBar sizeSb = new SeekBar(context);
         sizeSb.setMax(sizeSteps.length - 1);
-        sizeSb.setProgress(sizeIdx);
+        sizeSb.setProgress(sizeIdx[0]);
         tintSeekBar(sizeSb);
         sizeSb.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
             @Override
             public void onProgressChanged(SeekBar seekBar, int progress, boolean fromUser) {
+                sizeIdx[0] = progress;
                 sizeVal.setText(String.valueOf(progress + 1));
                 if (fromUser) {
                     e.sizeDp = sizeSteps[progress];
@@ -916,7 +916,35 @@ public class KeyMapOverlay {
                 store.save();
             }
         });
+        // Explicit -/+ steppers: some devices swallow SeekBar drags inside the toolbar,
+        // so tapping is the reliable way to resize.
+        TextView sizeMinus = cfgBtn("－", new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                if (sizeIdx[0] > 0) {
+                    sizeSb.setProgress(sizeIdx[0] - 1);
+                    e.sizeDp = sizeSteps[sizeIdx[0]];
+                    applyLayout(w);
+                    setSelectedVisual(w, true);
+                    store.save();
+                }
+            }
+        });
+        TextView sizePlus = cfgBtn("＋", new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                if (sizeIdx[0] < sizeSteps.length - 1) {
+                    sizeSb.setProgress(sizeIdx[0] + 1);
+                    e.sizeDp = sizeSteps[sizeIdx[0]];
+                    applyLayout(w);
+                    setSelectedVisual(w, true);
+                    store.save();
+                }
+            }
+        });
+        row2.addView(sizeMinus);
         row2.addView(sizeSb, new LinearLayout.LayoutParams(0, dp(34), 1f));
+        row2.addView(sizePlus);
         row2.addView(sizeVal);
 
         row2.addView(cfgLabel("不透明度"));
@@ -995,7 +1023,7 @@ public class KeyMapOverlay {
 
     private float[] sizeSteps(KeyMapProfile.Entry e) {
         if (e.isWheel()) {
-            return new float[]{100, 125, 150, 175, 200};
+            return new float[]{80, 105, 130, 155, 185};
         }
         if (e.isFunc(KeyMapProfile.FUNC_WHEEL_MENU)) {
             return new float[]{90, 110, 130, 155, 180};

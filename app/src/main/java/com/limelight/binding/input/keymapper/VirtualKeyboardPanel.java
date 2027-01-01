@@ -706,7 +706,8 @@ public class VirtualKeyboardPanel {
                         LinearLayout.LayoutParams.MATCH_PARENT, 1f);
                 clp.setMargins(c == 0 ? 0 : dp(6), 0, c == 3 ? 0 : dp(6), 0);
                 MouseGlyphView glyph = new MouseGlyphView(context, kinds[idx]);
-                card.addView(glyph, new LinearLayout.LayoutParams(0, 0, 1f));
+                card.addView(glyph, new LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f));
                 TextView t = text(labels[idx], 11, TEXT, false);
                 t.setGravity(Gravity.CENTER);
                 LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(
@@ -739,7 +740,8 @@ public class VirtualKeyboardPanel {
         card.setBackground(round(CARD, dp(10)));
         card.setPadding(dp(6), dp(6), dp(6), dp(4));
         WheelPreviewView preview = new WheelPreviewView(context, labels);
-        card.addView(preview, new LinearLayout.LayoutParams(0, 0, 1f));
+        card.addView(preview, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f));
         TextView t = text(name, 11, TEXT, false);
         t.setGravity(Gravity.CENTER);
         card.addView(t, new LinearLayout.LayoutParams(
@@ -1290,33 +1292,33 @@ public class VirtualKeyboardPanel {
             float cx = w / 2f, cy = h / 2f;
             float r = Math.min(w, h) / 2f - 2 * d;
             paint.setStyle(Paint.Style.FILL);
-            paint.setColor(0xFF232329);
+            paint.setColor(0xFF1D2330);
             canvas.drawCircle(cx, cy, r, paint);
             paint.setStyle(Paint.Style.STROKE);
-            paint.setStrokeWidth(1.5f * d);
-            paint.setColor(0xFF44444E);
+            paint.setStrokeWidth(2f * d);
+            paint.setColor(BLUE);
             canvas.drawCircle(cx, cy, r, paint);
 
-            float lr = r * 0.64f;
+            float lr = r * 0.62f;
             float[] px = {cx, cx - lr, cx, cx + lr};
             float[] py = {cy - lr, cy, cy + lr, cy};
             paint.setStyle(Paint.Style.FILL);
-            paint.setColor(0xFFFFFFFF);
+            paint.setColor(0xFFEAF1FF);
             paint.setTextAlign(Paint.Align.CENTER);
-            paint.setTextSize(r * 0.22f);
+            paint.setTextSize(r * 0.26f);
             for (int i = 0; i < 4; i++) {
                 Paint.FontMetrics fm = paint.getFontMetrics();
                 canvas.drawText(labels[i], px[i], py[i] - (fm.ascent + fm.descent) / 2f, paint);
             }
-            float kr = r * 0.30f;
-            paint.setColor(0xFF3E3E48);
+            float kr = r * 0.32f;
+            paint.setColor(0xFF2C3648);
             canvas.drawCircle(cx, cy, kr, paint);
             paint.setStyle(Paint.Style.STROKE);
             paint.setStrokeWidth(1.5f * d);
-            paint.setColor(0xFF6A6A75);
+            paint.setColor(0xFF8FA9E0);
             canvas.drawCircle(cx, cy, kr, paint);
             paint.setStyle(Paint.Style.FILL);
-            paint.setColor(0xFF56565F);
+            paint.setColor(0xFF5C6E92);
             canvas.drawCircle(cx, cy, kr * 0.45f, paint);
         }
     }
