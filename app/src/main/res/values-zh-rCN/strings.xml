@@ -139,7 +139,7 @@
     <string name="title_checkbox_mouse_nav_buttons"> 启用前进后退鼠标键 </string>
     <string name="summary_checkbox_mouse_nav_buttons"> 在一些支持不佳的设备上启用此项可能会使其右键失效 </string>
     <string name="title_checkbox_virtual_mouse"> 虚拟鼠标悬浮控件（右侧小圆图标） </string>
-    <string name="summary_checkbox_virtual_mouse"> 开启后进入串流：屏幕右侧垂直居中会出现一个深色小圆图标，点它展开大鼠标（左上左键、右上右键、中间滚轮与中键、点下方主体=左键单击、按住主体拖动=移动大鼠标位置），右上角 X 收回。移动光标请在控件外的画面上滑动（照常按你的触屏设置）。注意：它和“启用按键映射”（左上角齿轮）是两个独立开关。 </string>
+    <string name="summary_checkbox_virtual_mouse"> 开启后进入串流：屏幕右侧垂直居中会出现一个深色小圆图标，点它展开大鼠标（鼠标指针落在鼠标左上角，并随大鼠标一起移动；左上左键、右上右键、中间滚轮与中键、点下方主体=左键单击、按住主体拖动=拖动大鼠标与指针），右上角 X 收回。控件外画面照常触屏操作。注意：它和“启用按键映射”（左上角齿轮）是两个独立开关。 </string>
     <string name="title_checkbox_key_mapping"> 启用按键映射（左上角齿轮） </string>
     <string name="summary_checkbox_key_mapping"> 在屏幕上显示可点击的虚拟按键，映射到键盘按键、组合键、鼠标键或滚轮；串流中点左上角齿轮进入编辑。 </string>
     <string name="title_checkbox_flip_face_buttons"> 反转技能键 </string>

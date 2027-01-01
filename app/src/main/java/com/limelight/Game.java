@@ -522,7 +522,7 @@ public class Game extends Activity implements SurfaceHolder.Callback,
 
         if (prefConfig.virtualMouse) {
             // Floating virtual mouse widget (small icon <-> big mouse)
-            virtualMouseOverlay = new VirtualMouseOverlay(this, conn, (FrameLayout)streamView.getParent());
+            virtualMouseOverlay = new VirtualMouseOverlay(this, conn, (FrameLayout)streamView.getParent(), streamView);
             virtualMouseOverlay.show();
             // Delayed so the toast is not swallowed by connection dialogs/messages
             streamView.postDelayed(new Runnable() {

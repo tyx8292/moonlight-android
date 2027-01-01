@@ -30,9 +30,11 @@ import com.limelight.nvstream.input.MouseButtonPacket;
  *   - bottom area     = body: tap for left click, press & drag to move the widget itself
  *   - top-right X     = collapse back to the small icon
  *
- * Like UU Remote, the widget itself never moves the cursor. Cursor movement is
- * left to the normal touch handling of the stream view underneath, so touching
- * the screen outside the widget behaves exactly as configured in touch settings.
+ * Like UU Remote, the widget itself never drags the cursor around relatively.
+ * Expanding it anchors the remote pointer at the top-left corner of the big
+ * mouse, and dragging the widget drags that pointer along with it (absolute
+ * positioning). Touching the screen outside the widget still uses the normal
+ * touch handling underneath.
  *
  * The widget's center position is persisted as a fraction of the screen size.
  */
@@ -48,6 +50,7 @@ public class VirtualMouseOverlay {
     private final Context context;
     private final NvConnection conn;
     private final FrameLayout parent;
+    private final View streamView;
     private final SharedPreferences prefs;
     private final Handler handler = new Handler(Looper.getMainLooper());
     private final int touchSlop;
@@ -69,10 +72,11 @@ public class VirtualMouseOverlay {
     private float centerX; // px, current center of the widget's pad / icon
     private float centerY;
 
-    public VirtualMouseOverlay(Context context, NvConnection conn, FrameLayout parent) {
+    public VirtualMouseOverlay(Context context, NvConnection conn, FrameLayout parent, View streamView) {
         this.context = context;
         this.conn = conn;
         this.parent = parent;
+        this.streamView = streamView;
         this.prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
         this.touchSlop = ViewConfiguration.get(context).getScaledTouchSlop();
 
@@ -184,6 +188,9 @@ public class VirtualMouseOverlay {
         } else {
             iconView.setVisibility(expanded ? View.GONE : View.VISIBLE);
             padView.setVisibility(expanded ? View.VISIBLE : View.GONE);
+            if (expanded) {
+                sendCursorToWidgetCorner();
+            }
         }
     }
 
@@ -235,6 +242,31 @@ public class VirtualMouseOverlay {
         padView.setVisibility(View.VISIBLE);
         padView.resetState();
         positionViews();
+        // Like UU: when the big mouse opens, the remote cursor jumps to the
+        // top-left corner of the icon and stays anchored there while it moves.
+        sendCursorToWidgetCorner();
+    }
+
+    /**
+     * Send an absolute cursor position that puts the remote pointer at the
+     * top-left corner of the big mouse graphic, mapped onto the stream view.
+     */
+    private void sendCursorToWidgetCorner() {
+        if (!expanded || streamView == null) {
+            return;
+        }
+        int svW = streamView.getWidth();
+        int svH = streamView.getHeight();
+        if (svW <= 0 || svH <= 0) {
+            return;
+        }
+        FrameLayout.LayoutParams pp = (FrameLayout.LayoutParams) padView.getLayoutParams();
+        float inset = padView.padInset();
+        int x = Math.round(pp.leftMargin + inset) - streamView.getLeft();
+        int y = Math.round(pp.topMargin + inset) - streamView.getTop();
+        x = clamp(x, 0, svW);
+        y = clamp(y, 0, svH);
+        conn.sendMousePosition((short) x, (short) y, (short) svW, (short) svH);
     }
 
     private void collapse() {
@@ -438,6 +470,16 @@ public class VirtualMouseOverlay {
             wheelBox.set(S * 0.355f, H * 0.100f, S * 0.620f, H * 0.378f);
             middleBox.set(S * 0.390f, H * 0.455f, S * 0.620f, H * 0.630f);
             closeR = S * 0.085f;
+        }
+
+        /** Padding between the view edge and the visible pad rect (the close button sits in it). */
+        float padInset() {
+            if (getWidth() > 0) {
+                ensureGeometry();
+                return xp;
+            }
+            // Pad width is 1.20 * S and xp is 0.10 * S
+            return padWidth / 12f;
         }
 
         void resetState() {
@@ -696,6 +738,8 @@ public class VirtualMouseOverlay {
                         centerX = startLeft + padWidth / 2f + rawDx;
                         centerY = startTop + padHeight / 2f + rawDy;
                         positionViews();
+                        // The remote pointer follows the top-left corner of the icon
+                        sendCursorToWidgetCorner();
                     }
                     return true;
                 }
