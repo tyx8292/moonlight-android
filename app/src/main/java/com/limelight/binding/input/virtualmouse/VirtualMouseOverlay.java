@@ -27,9 +27,12 @@ import com.limelight.nvstream.input.MouseButtonPacket;
  *   - top-right area  = right button
  *   - wheel pill      = scroll up (top half / up arrow) / scroll down (bottom half / down arrow)
  *   - middle pill     = middle button
- *   - bottom area     = body: drag to move the cursor relatively, tap for left click,
- *                       long-press then drag to move the widget itself
+ *   - bottom area     = body: tap for left click, press & drag to move the widget itself
  *   - top-right X     = collapse back to the small icon
+ *
+ * Like UU Remote, the widget itself never moves the cursor. Cursor movement is
+ * left to the normal touch handling of the stream view underneath, so touching
+ * the screen outside the widget behaves exactly as configured in touch settings.
  *
  * The widget's center position is persisted as a fraction of the screen size.
  */
@@ -38,9 +41,7 @@ public class VirtualMouseOverlay {
     private static final String PREF_X = "center_x";
     private static final String PREF_Y = "center_y";
 
-    private static final float CURSOR_SCALE = 1.8f;
     private static final short WHEEL_STEP = 120;
-    private static final long BODY_LONG_PRESS_MS = 360;
     private static final long WHEEL_REPEAT_START_MS = 450;
     private static final long WHEEL_REPEAT_INTERVAL_MS = 90;
 
@@ -364,9 +365,8 @@ public class VirtualMouseOverlay {
     private static final int MODE_NONE = 0;
     private static final int MODE_BUTTON = 1;
     private static final int MODE_WHEEL = 2;
-    private static final int MODE_UNDECIDED = 3;   // finger on body, not yet moved/long-pressed
-    private static final int MODE_CURSOR = 4;
-    private static final int MODE_WIDGET_DRAG = 5;
+    private static final int MODE_WIDGET_DRAG = 3;
+    private static final int MODE_BODY = 4;   // finger on body: tap = left click, drag = move widget
 
     private class PadView extends View {
         private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
@@ -382,16 +382,14 @@ public class VirtualMouseOverlay {
         private float vLineX;
         private final RectF wheelBox = new RectF();
         private final RectF middleBox = new RectF();
-        private final RectF gripBox = new RectF();
         private float closeR;
 
         private int pressedRegion = REGION_NONE;
         private int mode = MODE_NONE;
         private float downLocalX, downLocalY;
-        private float lastX, lastY;
         private float downRawX, downRawY;
         private int startLeft, startTop;
-        private float moveAccumX, moveAccumY;
+        private boolean widgetDragging;
 
         private final Runnable wheelRepeat = new Runnable() {
             @Override
@@ -411,16 +409,6 @@ public class VirtualMouseOverlay {
             startLeft = lp.leftMargin;
             startTop = lp.topMargin;
         }
-
-        private final Runnable bodyLongPress = new Runnable() {
-            @Override
-            public void run() {
-                if (mode == MODE_UNDECIDED) {
-                    mode = MODE_WIDGET_DRAG;
-                    beginWidgetDrag();
-                }
-            }
-        };
 
         PadView(Context context) {
             super(context);
@@ -450,21 +438,18 @@ public class VirtualMouseOverlay {
             wheelBox.set(S * 0.355f, H * 0.100f, S * 0.620f, H * 0.378f);
             middleBox.set(S * 0.390f, H * 0.455f, S * 0.620f, H * 0.630f);
             closeR = S * 0.085f;
-            // Generous touch area around the bottom-center drag grip
-            gripBox.set(S * 0.30f, H - S * 0.16f, S * 0.70f, H);
         }
 
         void resetState() {
             handler.removeCallbacks(wheelRepeat);
-            handler.removeCallbacks(bodyLongPress);
             mode = MODE_NONE;
             pressedRegion = REGION_NONE;
+            widgetDragging = false;
             invalidate();
         }
 
         void releaseAllButtons() {
             handler.removeCallbacks(wheelRepeat);
-            handler.removeCallbacks(bodyLongPress);
             if (mode == MODE_BUTTON) {
                 if (pressedRegion == REGION_LEFT) {
                     conn.sendMouseButtonUp(MouseButtonPacket.BUTTON_LEFT);
@@ -490,10 +475,6 @@ public class VirtualMouseOverlay {
             }
             if (lx < 0 || lx > S || ly < 0 || ly > H) {
                 // Transparent padding around the pad also drags the whole widget
-                return REGION_DRAG;
-            }
-            if (gripBox.contains(lx, ly)) {
-                // Bottom-center grip: press & drag to move the widget
                 return REGION_DRAG;
             }
             if (wheelBox.contains(lx, ly)) {
@@ -625,17 +606,6 @@ public class VirtualMouseOverlay {
             paint.setColor(0xFF8C8C8C);
             canvas.drawRoundRect(padRect, radius, radius, paint);
 
-            // Drag grip at the bottom center: press & drag here (or on the outer padding)
-            // to move the widget. Also long-press the lower body works.
-            paint.setStyle(Paint.Style.FILL);
-            paint.setColor((pressedRegion == REGION_DRAG && mode != MODE_NONE)
-                    ? 0xFF6E6E8A : 0xFF9C9CB8);
-            float gw = S * 0.20f;
-            float gh = S * 0.030f;
-            float gy = H - S * 0.058f;
-            canvas.drawRoundRect(new RectF(S / 2f - gw / 2f, gy - gh / 2f,
-                    S / 2f + gw / 2f, gy + gh / 2f), gh / 2f, gh / 2f, paint);
-
             canvas.restore();
 
             // Close (X) button at top-right corner of the pad, drawn in view coordinates
@@ -668,9 +638,9 @@ public class VirtualMouseOverlay {
                 case MotionEvent.ACTION_DOWN: {
                     downRawX = event.getRawX();
                     downRawY = event.getRawY();
-                    downLocalX = lastX = event.getX();
-                    downLocalY = lastY = event.getY();
-                    moveAccumX = moveAccumY = 0;
+                    downLocalX = event.getX();
+                    downLocalY = event.getY();
+                    widgetDragging = false;
                     int region = regionAt(downLocalX, downLocalY);
                     if (region == REGION_NONE) {
                         return false;
@@ -699,11 +669,11 @@ public class VirtualMouseOverlay {
                             handler.postDelayed(wheelRepeat, WHEEL_REPEAT_START_MS);
                             break;
                         case REGION_BODY:
-                            mode = MODE_UNDECIDED;
-                            handler.postDelayed(bodyLongPress, BODY_LONG_PRESS_MS);
+                            // Tap = left click, drag = move the widget (decided on move)
+                            mode = MODE_BODY;
+                            beginWidgetDrag();
                             break;
                         case REGION_DRAG:
-                            // Immediate drag via the bottom grip or the outer padding
                             mode = MODE_WIDGET_DRAG;
                             beginWidgetDrag();
                             break;
@@ -712,33 +682,15 @@ public class VirtualMouseOverlay {
                     return true;
                 }
                 case MotionEvent.ACTION_MOVE: {
-                    float x = event.getX();
-                    float y = event.getY();
-                    float dx = x - lastX;
-                    float dy = y - lastY;
-                    lastX = x;
-                    lastY = y;
-
-                    if (mode == MODE_UNDECIDED) {
-                        float totalDx = x - downLocalX;
-                        float totalDy = y - downLocalY;
-                        if (Math.hypot(totalDx, totalDy) > Math.max(touchSlop, S * 0.06f)) {
-                            handler.removeCallbacks(bodyLongPress);
-                            mode = MODE_CURSOR;
+                    if (mode == MODE_BODY && !widgetDragging) {
+                        float dx = event.getRawX() - downRawX;
+                        float dy = event.getRawY() - downRawY;
+                        if (Math.hypot(dx, dy) > touchSlop) {
+                            widgetDragging = true;
+                            mode = MODE_WIDGET_DRAG;
                         }
                     }
-
-                    if (mode == MODE_CURSOR) {
-                        moveAccumX += dx * CURSOR_SCALE;
-                        moveAccumY += dy * CURSOR_SCALE;
-                        int idX = (int) moveAccumX;
-                        int idY = (int) moveAccumY;
-                        if (idX != 0 || idY != 0) {
-                            conn.sendMouseMove((short) idX, (short) idY);
-                            moveAccumX -= idX;
-                            moveAccumY -= idY;
-                        }
-                    } else if (mode == MODE_WIDGET_DRAG) {
+                    if (mode == MODE_WIDGET_DRAG) {
                         float rawDx = event.getRawX() - downRawX;
                         float rawDy = event.getRawY() - downRawY;
                         centerX = startLeft + padWidth / 2f + rawDx;
@@ -748,7 +700,6 @@ public class VirtualMouseOverlay {
                     return true;
                 }
                 case MotionEvent.ACTION_UP: {
-                    handler.removeCallbacks(bodyLongPress);
                     handler.removeCallbacks(wheelRepeat);
                     if (pressedRegion == REGION_CLOSE) {
                         pressedRegion = REGION_NONE;
@@ -759,8 +710,8 @@ public class VirtualMouseOverlay {
                     }
                     if (mode == MODE_BUTTON) {
                         sendButtonUp(pressedRegion);
-                    } else if (mode == MODE_UNDECIDED) {
-                        // quick tap on the body = left click
+                    } else if (mode == MODE_BODY) {
+                        // Quick tap on the body = left click
                         conn.sendMouseButtonDown(MouseButtonPacket.BUTTON_LEFT);
                         handler.postDelayed(new Runnable() {
                             @Override
@@ -769,15 +720,19 @@ public class VirtualMouseOverlay {
                             }
                         }, 60);
                     } else if (mode == MODE_WIDGET_DRAG) {
-                        savePosition();
+                        if (widgetDragging || pressedRegion == REGION_DRAG) {
+                            savePosition();
+                        }
                     }
                     pressedRegion = REGION_NONE;
                     mode = MODE_NONE;
+                    widgetDragging = false;
                     invalidate();
                     return true;
                 }
                 case MotionEvent.ACTION_CANCEL: {
                     releaseAllButtons();
+                    widgetDragging = false;
                     return true;
                 }
                 default:

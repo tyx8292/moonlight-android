@@ -202,7 +202,7 @@
     <string name="title_checkbox_mouse_nav_buttons">Enable back and forward mouse buttons</string>
     <string name="summary_checkbox_mouse_nav_buttons">Enabling this option may break right clicking on some buggy devices</string>
     <string name="title_checkbox_virtual_mouse">Floating virtual mouse widget (small icon on the right)</string>
-    <string name="summary_checkbox_virtual_mouse">When enabled, a dark round icon appears at the right edge of the screen in-stream. Tap it to expand the big mouse (left/right/middle buttons, scroll wheel, drag the body to move the cursor); tap the X to collapse; drag the icon to move it. Note: this is independent from "Enable key mapping" (the gear at the top-left).</string>
+    <string name="summary_checkbox_virtual_mouse">When enabled, a dark round icon appears at the right edge of the screen in-stream. Tap it to expand the big mouse (left/right buttons, scroll wheel, middle button, tap the body for left click, press &amp; drag the body to move the widget); tap the X to collapse. To move the cursor, touch the stream outside the widget as usual. Note: this is independent from "Enable key mapping" (the gear at the top-left).</string>
     <string name="title_checkbox_key_mapping">Enable key mapping (gear at the top-left)</string>
     <string name="summary_checkbox_key_mapping">Show on-screen buttons that map touches to keyboard keys, combos, mouse buttons or wheel. Tap the gear at the top-left in-stream to edit the layout and plans.</string>
 
