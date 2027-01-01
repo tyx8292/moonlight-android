@@ -9,7 +9,9 @@ import android.content.SharedPreferences;
 import android.graphics.Canvas;
 import android.graphics.Paint;
 import android.graphics.Path;
+import android.graphics.Rect;
 import android.graphics.RectF;
+import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
 import android.util.DisplayMetrics;
@@ -18,6 +20,8 @@ import android.view.View;
 import android.view.ViewConfiguration;
 import android.view.animation.DecelerateInterpolator;
 import android.widget.FrameLayout;
+
+import java.util.ArrayList;
 
 import com.limelight.nvstream.NvConnection;
 import com.limelight.nvstream.input.MouseButtonPacket;
@@ -53,6 +57,10 @@ public class VirtualMouseOverlay {
     private static final short WHEEL_STEP = 120;
     private static final long WHEEL_REPEAT_START_MS = 450;
     private static final long WHEEL_REPEAT_INTERVAL_MS = 90;
+
+    // Once the big mouse is pushed against a screen edge, the picture pans at this
+    // multiple of the finger speed so reaching the desktop edges still feels fast.
+    private static final float PAN_GAIN = 2.0f;
 
     private final Context context;
     private final NvConnection conn;
@@ -136,15 +144,45 @@ public class VirtualMouseOverlay {
             public void onLayoutChange(View v, int left, int top, int right, int bottom,
                                        int oldLeft, int oldTop, int oldRight, int oldBottom) {
                 applySize(right - left, bottom - top);
+                updateGestureExclusion();
             }
         };
         root.addOnLayoutChangeListener(layoutListener);
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            // Deliver touches to this overlay at the same low latency as the stream itself
+            root.requestUnbufferedDispatch(
+                    android.view.InputDevice.SOURCE_CLASS_BUTTON |
+                    android.view.InputDevice.SOURCE_CLASS_POINTER);
+        }
         root.post(new Runnable() {
             @Override
             public void run() {
                 refreshLayout();
+                updateGestureExclusion();
             }
         });
+    }
+
+    /**
+     * Keep Android's edge-swipe navigation gestures from stealing drags that start
+     * or travel along the screen edges, where the mouse widget needs to sit.
+     */
+    private void updateGestureExclusion() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
+            return;
+        }
+        int w = root.getWidth();
+        int h = root.getHeight();
+        if (w <= 0 || h <= 0) {
+            return;
+        }
+        int strip = Math.max(1, Math.round(28 * density));
+        ArrayList<Rect> rects = new ArrayList<>();
+        rects.add(new Rect(0, 0, strip, h));
+        rects.add(new Rect(w - strip, 0, w, h));
+        rects.add(new Rect(0, 0, w, strip));
+        rects.add(new Rect(0, h - strip, w, h));
+        root.setSystemGestureExclusionRects(rects);
     }
 
     private void updatePadSize() {
@@ -326,17 +364,55 @@ public class VirtualMouseOverlay {
         conn.sendMousePosition((short) x, (short) y, (short) w, (short) h);
     }
 
+    /**
+     * Move the widget by a finger delta (incremental, so reversing direction is
+     * always 1:1 and never jumps). Movement that cannot move the widget any further
+     * because it is already against a screen edge scrolls the picture instead, at
+     * {@link #PAN_GAIN} times the finger speed so pushing into the edge stays snappy
+     * and the remote pointer keeps up with the hand.
+     */
+    private void dragWidgetBy(float dx, float dy) {
+        float maxL = Math.max(0, screenWidth - padWidth);
+        float maxT = Math.max(0, screenHeight - padHeight);
+
+        float wantX = widgetLeftX + dx;
+        float wx = clamp(wantX, 0, maxL);
+        float overX = wantX - wx;          // finger travel that hit the screen edge
+
+        float wantY = widgetTopY + dy;
+        float wy = clamp(wantY, 0, maxT);
+        float overY = wantY - wy;
+
+        widgetLeftX = wx;
+        widgetTopY = wy;
+
+        // Picture scrolls opposite to the leftover finger travel; keep the pointer
+        // (widget top-left in stream coordinates) inside the remote desktop.
+        float minPanX = wx - svLeft() - svWidth();
+        float maxPanX = wx - svLeft();
+        float minPanY = wy - svTop() - svHeight();
+        float maxPanY = wy - svTop();
+
+        panX = clamp(panX - overX * PAN_GAIN,
+                Math.min(minPanX, maxPanX), Math.max(minPanX, maxPanX));
+        panY = clamp(panY - overY * PAN_GAIN,
+                Math.min(minPanY, maxPanY), Math.max(minPanY, maxPanY));
+
+        applyPan();
+        positionViews();
+        sendCursor(false);
+    }
+
     private void positionViews() {
         centerX = clamp(centerX, 0, screenWidth);
         centerY = clamp(centerY, 0, screenHeight);
 
         FrameLayout.LayoutParams ip = (FrameLayout.LayoutParams) iconView.getLayoutParams();
         int iw = iconSize;
-        ip.leftMargin = clamp(Math.round(centerX - iw / 2f), 0, Math.max(0, screenWidth - iw));
-        ip.topMargin = clamp(Math.round(centerY - iw / 2f), 0, Math.max(0, screenHeight - iw));
-        iconView.setLayoutParams(ip);
+        applyMargins(iconView,
+                clamp(Math.round(centerX - iw / 2f), 0, Math.max(0, screenWidth - iw)),
+                clamp(Math.round(centerY - iw / 2f), 0, Math.max(0, screenHeight - iw)));
 
-        FrameLayout.LayoutParams pp = (FrameLayout.LayoutParams) padView.getLayoutParams();
         float inset = padView.padInset();
         float ax, ay;
         if (expanded) {
@@ -346,9 +422,19 @@ public class VirtualMouseOverlay {
             ax = centerX - padWidth / 2f + inset;
             ay = centerY - padHeight / 2f + inset;
         }
-        pp.leftMargin = clamp(Math.round(ax - inset), 0, Math.max(0, screenWidth - padWidth));
-        pp.topMargin = clamp(Math.round(ay - inset), 0, Math.max(0, screenHeight - padHeight));
-        padView.setLayoutParams(pp);
+        applyMargins(padView,
+                clamp(Math.round(ax - inset), 0, Math.max(0, screenWidth - padWidth)),
+                clamp(Math.round(ay - inset), 0, Math.max(0, screenHeight - padHeight)));
+    }
+
+    /** Only touch LayoutParams when something actually moved, to avoid layout churn while dragging. */
+    private void applyMargins(View v, int left, int top) {
+        FrameLayout.LayoutParams lp = (FrameLayout.LayoutParams) v.getLayoutParams();
+        if (lp.leftMargin != left || lp.topMargin != top) {
+            lp.leftMargin = left;
+            lp.topMargin = top;
+            v.setLayoutParams(lp);
+        }
     }
 
     private void expand() {
@@ -477,6 +563,7 @@ public class VirtualMouseOverlay {
             }
             switch (event.getActionMasked()) {
                 case MotionEvent.ACTION_DOWN:
+                    requestUnbufferedDispatch(event);
                     downRawX = event.getRawX();
                     downRawY = event.getRawY();
                     startLeft = ((FrameLayout.LayoutParams) iconView.getLayoutParams()).leftMargin;
@@ -557,7 +644,7 @@ public class VirtualMouseOverlay {
         private int mode = MODE_NONE;
         private float downLocalX, downLocalY;
         private float downRawX, downRawY;
-        private float downWidgetLeft, downWidgetTop, downPanX, downPanY;
+        private float lastRawX, lastRawY;
         private boolean widgetDragging;
 
         private final Runnable wheelRepeat = new Runnable() {
@@ -574,10 +661,8 @@ public class VirtualMouseOverlay {
         };
 
         private void beginWidgetDrag() {
-            downWidgetLeft = widgetLeftX;
-            downWidgetTop = widgetTopY;
-            downPanX = panX;
-            downPanY = panY;
+            lastRawX = downRawX;
+            lastRawY = downRawY;
         }
 
         PadView(Context context) {
@@ -807,24 +892,37 @@ public class VirtualMouseOverlay {
         }
 
         private void drawVirtualPointer(Canvas canvas, float tipX, float tipY) {
-            float h = S * 0.34f; // pointer height
+            // Classic arrow cursor, designed in a 12 x 19 box with the tip at (0, 0).
+            float h = S * 0.38f;      // pointer height
+            float u = h / 19f;
+
             arrowPath.reset();
             arrowPath.moveTo(tipX, tipY);
-            arrowPath.lineTo(tipX, tipY + 0.76f * h);
-            arrowPath.lineTo(tipX + 0.185f * h, tipY + 0.60f * h);
-            arrowPath.lineTo(tipX + 0.32f * h, tipY + 0.92f * h);
-            arrowPath.lineTo(tipX + 0.46f * h, tipY + 0.86f * h);
-            arrowPath.lineTo(tipX + 0.325f * h, tipY + 0.55f * h);
-            arrowPath.lineTo(tipX + 0.56f * h, tipY + 0.55f * h);
+            arrowPath.lineTo(tipX, tipY + 16.5f * u);
+            arrowPath.lineTo(tipX + 4.4f * u, tipY + 12.8f * u);
+            arrowPath.lineTo(tipX + 7.2f * u, tipY + 19f * u);
+            arrowPath.lineTo(tipX + 9.9f * u, tipY + 17.7f * u);
+            arrowPath.lineTo(tipX + 7.1f * u, tipY + 11.6f * u);
+            arrowPath.lineTo(tipX + 12f * u, tipY + 11.6f * u);
             arrowPath.close();
 
+            // Soft drop shadow so the cursor stays readable on bright and dark content
+            canvas.save();
+            canvas.translate(h * 0.025f, h * 0.035f);
+            paint.setStyle(Paint.Style.FILL);
+            paint.setColor(0x4D000000);
+            canvas.drawPath(arrowPath, paint);
+            canvas.restore();
+
+            // White fill + clean dark outline with rounded joins (modern cursor look)
             paint.setStyle(Paint.Style.FILL);
             paint.setColor(0xFFFFFFFF);
             canvas.drawPath(arrowPath, paint);
             paint.setStyle(Paint.Style.STROKE);
-            paint.setStrokeWidth(Math.max(2f, S * 0.024f));
+            paint.setStrokeWidth(Math.max(2.5f, h * 0.060f));
             paint.setStrokeJoin(Paint.Join.ROUND);
-            paint.setColor(0xFF202020);
+            paint.setStrokeCap(Paint.Cap.ROUND);
+            paint.setColor(0xFF1A1A1A);
             canvas.drawPath(arrowPath, paint);
         }
 
@@ -842,6 +940,7 @@ public class VirtualMouseOverlay {
 
             switch (event.getActionMasked()) {
                 case MotionEvent.ACTION_DOWN: {
+                    requestUnbufferedDispatch(event);
                     downRawX = event.getRawX();
                     downRawY = event.getRawY();
                     downLocalX = event.getX();
@@ -899,32 +998,15 @@ public class VirtualMouseOverlay {
                     if (mode == MODE_WIDGET_DRAG) {
                         // UU behavior: the widget follows the finger inside the screen.
                         // Once it is pushed against a screen edge, further finger movement
-                        // scrolls the picture instead, so the pointer (the widget's top-left
+                        // scrolls the picture instead (faster than the finger, so the edge
+                        // does not feel sluggish), so the pointer (the widget's top-left
                         // corner) keeps travelling over the remote desktop. The picture stays
                         // where it was scrolled to (no snap-back) until collapsed.
-                        float dx = event.getRawX() - downRawX;
-                        float dy = event.getRawY() - downRawY;
-                        float maxL = Math.max(0, screenWidth - padWidth);
-                        float maxT = Math.max(0, screenHeight - padHeight);
-                        float wantX = downWidgetLeft + dx;
-                        float wantY = downWidgetTop + dy;
-                        float wx = clamp(wantX, 0, maxL);
-                        float wy = clamp(wantY, 0, maxT);
-                        // Finger travel that cannot move the widget any further scrolls the picture
-                        float overX = wantX - wx;
-                        float overY = wantY - wy;
-                        // Keep the pointer (widget corner in stream coordinates) inside the picture
-                        float minPanX = wx - svLeft() - svWidth();
-                        float maxPanX = wx - svLeft();
-                        float minPanY = wy - svTop() - svHeight();
-                        float maxPanY = wy - svTop();
-                        panX = clamp(downPanX - overX, Math.min(minPanX, maxPanX), Math.max(minPanX, maxPanX));
-                        panY = clamp(downPanY - overY, Math.min(minPanY, maxPanY), Math.max(minPanY, maxPanY));
-                        widgetLeftX = wx;
-                        widgetTopY = wy;
-                        applyPan();
-                        positionViews();
-                        sendCursor(false);
+                        float nx = event.getRawX();
+                        float ny = event.getRawY();
+                        dragWidgetBy(nx - lastRawX, ny - lastRawY);
+                        lastRawX = nx;
+                        lastRawY = ny;
                     }
                     return true;
                 }
