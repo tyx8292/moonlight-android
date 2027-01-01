@@ -127,6 +127,17 @@ android {
 
     namespace 'com.limelight'
 
+    signingConfigs {
+        release {
+            if (project.hasProperty('TYX_RELEASE_STORE_FILE')) {
+                storeFile file(TYX_RELEASE_STORE_FILE)
+                storePassword TYX_RELEASE_STORE_PASSWORD
+                keyAlias TYX_RELEASE_KEY_ALIAS
+                keyPassword TYX_RELEASE_KEY_PASSWORD
+            }
+        }
+    }
+
     defaultConfig {
         minSdk 21
         targetSdk 36
@@ -239,11 +250,12 @@ android {
             //
             // TL;DR: Leave the following line alone!
             applicationIdSuffix ".unofficial"
-            resValue "string", "app_label", "Moonlight"
-            resValue "string", "app_label_root", "Moonlight (Root)"
+            resValue "string", "app_label", "moonligth-私人版"
+            resValue "string", "app_label_root", "moonligth-私人版"
 
             minifyEnabled true
             proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
+            signingConfig signingConfigs.release
         }
     }
 
