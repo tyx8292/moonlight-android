@@ -53,6 +53,7 @@ public class VirtualMouseOverlay {
 
     private final IconView iconView;
     private final PadView padView;
+    private final FrameLayout root;
 
     private final float density;
     private int screenWidth;
@@ -79,7 +80,7 @@ public class VirtualMouseOverlay {
         screenWidth = dm.widthPixels;
         screenHeight = dm.heightPixels;
 
-        iconSize = Math.round(44 * density);
+        iconSize = Math.round(52 * density);
         updatePadSize();
 
         // Default position: right side, vertically centered
@@ -90,8 +91,14 @@ public class VirtualMouseOverlay {
         padView = new PadView(context);
         padView.setVisibility(View.GONE);
 
-        parent.addView(iconView, new FrameLayout.LayoutParams(iconSize, iconSize));
-        parent.addView(padView, new FrameLayout.LayoutParams(padWidth, padHeight));
+        // Use an intermediate full-screen container (same pattern as the key map
+        // overlay) so all coordinates are relative to our own, well-defined bounds.
+        root = new FrameLayout(context);
+        root.setClickable(false);
+        root.addView(iconView, new FrameLayout.LayoutParams(iconSize, iconSize));
+        root.addView(padView, new FrameLayout.LayoutParams(padWidth, padHeight));
+        parent.addView(root, new FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
 
         positionViews();
 
@@ -106,8 +113,8 @@ public class VirtualMouseOverlay {
                 applySize(right - left, bottom - top);
             }
         };
-        parent.addOnLayoutChangeListener(layoutListener);
-        parent.post(new Runnable() {
+        root.addOnLayoutChangeListener(layoutListener);
+        root.post(new Runnable() {
             @Override
             public void run() {
                 refreshLayout();
@@ -124,8 +131,12 @@ public class VirtualMouseOverlay {
 
     /** Re-fit the widget after the container size changed (e.g. rotation). */
     public void refreshLayout() {
-        int w = parent.getWidth();
-        int h = parent.getHeight();
+        int w = root.getWidth();
+        int h = root.getHeight();
+        if (w <= 0 || h <= 0) {
+            w = parent.getWidth();
+            h = parent.getHeight();
+        }
         if (w <= 0 || h <= 0) {
             DisplayMetrics dm = context.getResources().getDisplayMetrics();
             w = dm.widthPixels;
@@ -190,9 +201,8 @@ public class VirtualMouseOverlay {
     public void destroy() {
         handler.removeCallbacksAndMessages(null);
         padView.releaseAllButtons();
-        parent.removeOnLayoutChangeListener(layoutListener);
-        parent.removeView(iconView);
-        parent.removeView(padView);
+        root.removeOnLayoutChangeListener(layoutListener);
+        parent.removeView(root);
     }
 
     private void savePosition() {
@@ -269,10 +279,14 @@ public class VirtualMouseOverlay {
             float cx = w / 2f, cy = h / 2f;
             float r = Math.min(w, h) / 2f;
 
-            // Dark translucent disc
+            // Light outline so the icon stays visible on dark backgrounds too
             paint.setStyle(Paint.Style.FILL);
+            paint.setColor(0x88FFFFFF);
+            canvas.drawCircle(cx, cy, r, paint);
+
+            // Dark translucent disc
             paint.setColor(0xCC2B2B2B);
-            canvas.drawCircle(cx, cy, r * 0.96f, paint);
+            canvas.drawCircle(cx, cy, r * 0.90f, paint);
 
             // White mouse body
             float bw = r * 0.80f, bh = r * 1.06f;
