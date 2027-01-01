@@ -1,5 +1,8 @@
 package com.limelight.binding.input.virtualmouse;
 
+import android.animation.Animator;
+import android.animation.AnimatorListenerAdapter;
+import android.animation.ValueAnimator;
 import android.annotation.SuppressLint;
 import android.content.Context;
 import android.content.SharedPreferences;
@@ -13,6 +16,7 @@ import android.util.DisplayMetrics;
 import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewConfiguration;
+import android.view.animation.DecelerateInterpolator;
 import android.widget.FrameLayout;
 
 import com.limelight.nvstream.NvConnection;
@@ -31,11 +35,13 @@ import com.limelight.nvstream.input.MouseButtonPacket;
  *   - top-right X     = collapse back to the small icon
  *
  * The widget represents a physical mouse (UU style): the remote pointer is
- * anchored at the top-left corner of the big mouse and moves with it. When the
- * widget is dragged to the edge of the screen the streamed picture pans along
- * (the widget "leaves the picture"), so the pointer can still reach every
- * corner of the remote desktop. Collapsing back to the icon re-centers the
- * picture. A larger virtual pointer is drawn at the anchor so it stays visible.
+ * anchored at the top-left corner of the big mouse and moves with it. Dragging
+ * the widget moves it around the screen; once it is pushed against a screen
+ * edge, continued dragging scrolls the streamed picture instead (the picture
+ * stays where it was scrolled to, it does not snap back), so the widget "leaves
+ * the picture" and the pointer can reach every corner of the remote desktop.
+ * Collapsing back to the icon animates the picture back to center. A larger
+ * virtual pointer is drawn at the anchor so it stays visible.
  *
  * The collapsed icon position is persisted as a fraction of the screen size.
  */
@@ -73,11 +79,17 @@ public class VirtualMouseOverlay {
     private float centerX; // px, icon center in parent coordinates
     private float centerY;
 
-    // Expanded state: pointer position in stream(picture) coordinates, plus the
-    // pan translation applied to the stream view so the widget stays on screen.
-    private float anchorX, anchorY;
+    // Expanded state (UU style):
+    //  - widgetLeftX/TopY : the pad's top-left corner on screen (root coordinates)
+    //  - panX/panY        : how far the streamed picture is shifted (translation)
+    // The remote pointer is anchored at the pad's top-left corner:
+    //   pointer = widgetLeft - (pictureLeft + panX)
+    // The picture only scrolls while the widget is pushed against a screen edge
+    // and stays where it was scrolled to afterwards (no snap-back). Collapsing
+    // animates the picture back to center.
+    private float widgetLeftX, widgetTopY;
     private float panX, panY;
-    private int lastSvW, lastSvH;
+    private ValueAnimator recenterAnim;
     private int lastSentX = -1, lastSentY = -1;
 
     public VirtualMouseOverlay(Context context, NvConnection conn, FrameLayout parent, View streamView) {
@@ -169,6 +181,8 @@ public class VirtualMouseOverlay {
         // Preserve the widget's relative position when the screen dimensions change
         float fx = screenWidth > 0 ? centerX / screenWidth : 0.86f;
         float fy = screenHeight > 0 ? centerY / screenHeight : 0.50f;
+        float wfx = screenWidth > 0 ? widgetLeftX / screenWidth : 0f;
+        float wfy = screenHeight > 0 ? widgetTopY / screenHeight : 0f;
 
         screenWidth = w;
         screenHeight = h;
@@ -176,6 +190,8 @@ public class VirtualMouseOverlay {
 
         centerX = fx * w;
         centerY = fy * h;
+        widgetLeftX = wfx * w;
+        widgetTopY = wfy * h;
 
         FrameLayout.LayoutParams ip = (FrameLayout.LayoutParams) iconView.getLayoutParams();
         ip.width = iconSize;
@@ -188,19 +204,10 @@ public class VirtualMouseOverlay {
         padView.setLayoutParams(pp);
 
         if (expanded) {
-            // Keep the pointer at the same relative spot of the resized picture
-            float nw = svWidth(), nh = svHeight();
-            if (lastSvW > 0 && lastSvH > 0) {
-                anchorX = clamp(anchorX * nw / lastSvW, 0, nw);
-                anchorY = clamp(anchorY * nh / lastSvH, 0, nh);
-            } else {
-                anchorX = clamp(anchorX, 0, nw);
-                anchorY = clamp(anchorY, 0, nh);
-            }
-            lastSvW = Math.round(nw);
-            lastSvH = Math.round(nh);
+            cancelRecenter();
+            widgetLeftX = clamp(widgetLeftX, 0, Math.max(0, screenWidth - padWidth));
+            widgetTopY = clamp(widgetTopY, 0, Math.max(0, screenHeight - padHeight));
             panX = panY = 0;
-            clampPan();
             applyPan();
         }
 
@@ -234,6 +241,7 @@ public class VirtualMouseOverlay {
     public void destroy() {
         handler.removeCallbacksAndMessages(null);
         padView.releaseAllButtons();
+        cancelRecenter();
         root.removeOnLayoutChangeListener(layoutListener);
         parent.removeView(root);
         // Make sure the picture is not left panned if we are torn down mid-drag
@@ -281,19 +289,21 @@ public class VirtualMouseOverlay {
         }
     }
 
-    /** Keep the widget fully on screen by panning the picture as little as needed. */
-    private void clampPan() {
-        if (!expanded) {
-            return;
+    /** Remote pointer X in stream coordinates: the pad's top-left corner. */
+    private float pointerX() {
+        return clamp(widgetLeftX - svLeft() - panX, 0, svWidth());
+    }
+
+    /** Remote pointer Y in stream coordinates: the pad's top-left corner. */
+    private float pointerY() {
+        return clamp(widgetTopY - svTop() - panY, 0, svHeight());
+    }
+
+    private void cancelRecenter() {
+        if (recenterAnim != null) {
+            recenterAnim.cancel();
+            recenterAnim = null;
         }
-        float inset = padView.padInset();
-        float baseX = svLeft(), baseY = svTop();
-        float loX = inset - baseX - anchorX;
-        float hiX = screenWidth - padWidth + inset - baseX - anchorX;
-        float loY = inset - baseY - anchorY;
-        float hiY = screenHeight - padHeight + inset - baseY - anchorY;
-        panX = clamp(panX, Math.min(loX, hiX), Math.max(loX, hiX));
-        panY = clamp(panY, Math.min(loY, hiY), Math.max(loY, hiY));
     }
 
     /** Send the absolute pointer position (the pad's top-left corner) to the host. */
@@ -306,8 +316,8 @@ public class VirtualMouseOverlay {
         if (w <= 0 || h <= 0) {
             return;
         }
-        int x = clamp(Math.round(anchorX), 0, w);
-        int y = clamp(Math.round(anchorY), 0, h);
+        int x = clamp(Math.round(pointerX()), 0, w);
+        int y = clamp(Math.round(pointerY()), 0, h);
         if (!force && x == lastSentX && y == lastSentY) {
             return;
         }
@@ -330,8 +340,8 @@ public class VirtualMouseOverlay {
         float inset = padView.padInset();
         float ax, ay;
         if (expanded) {
-            ax = svLeft() + panX + anchorX;
-            ay = svTop() + panY + anchorY;
+            ax = widgetLeftX;
+            ay = widgetTopY;
         } else {
             ax = centerX - padWidth / 2f + inset;
             ay = centerY - padHeight / 2f + inset;
@@ -342,22 +352,17 @@ public class VirtualMouseOverlay {
     }
 
     private void expand() {
+        cancelRecenter();
         expanded = true;
         iconView.setVisibility(View.GONE);
         padView.setVisibility(View.VISIBLE);
         padView.resetState();
 
-        lastSvW = Math.round(svWidth());
-        lastSvH = Math.round(svHeight());
-
-        // Pointer starts at the top-left corner of the pad at its current spot
+        // The big mouse appears where the small icon was; pointer = its top-left corner
         float inset = padView.padInset();
-        float padLeft = centerX - padWidth / 2f + inset;
-        float padTop = centerY - padHeight / 2f + inset;
-        anchorX = clamp(padLeft - svLeft(), 0, svWidth());
-        anchorY = clamp(padTop - svTop(), 0, svHeight());
+        widgetLeftX = clamp(centerX - padWidth / 2f + inset, 0, Math.max(0, screenWidth - padWidth));
+        widgetTopY = clamp(centerY - padHeight / 2f + inset, 0, Math.max(0, screenHeight - padHeight));
         panX = panY = 0;
-        clampPan();
         applyPan();
         positionViews();
         sendCursor(true);
@@ -366,15 +371,12 @@ public class VirtualMouseOverlay {
     private void collapse() {
         padView.releaseAllButtons();
         padView.resetState();
+        float px = pointerX(), py = pointerY();
         expanded = false;
 
-        // Auto re-center the stream picture
-        panX = panY = 0;
-        applyPan();
-
         // Park the small icon on the pointer's spot in the re-centered picture
-        float ix = svLeft() + anchorX;
-        float iy = svTop() + anchorY;
+        float ix = svLeft() + px;
+        float iy = svTop() + py;
         centerX = clamp(ix, iconSize / 2f, Math.max(iconSize / 2f, screenWidth - iconSize / 2f));
         centerY = clamp(iy, iconSize / 2f, Math.max(iconSize / 2f, screenHeight - iconSize / 2f));
 
@@ -383,6 +385,34 @@ public class VirtualMouseOverlay {
         positionViews();
         savePosition();
         lastSentX = lastSentY = -1;
+
+        // Slide the picture back to center (UU animates this too)
+        cancelRecenter();
+        if (panX != 0f || panY != 0f) {
+            final float fromX = panX, fromY = panY;
+            ValueAnimator anim = ValueAnimator.ofFloat(0f, 1f);
+            anim.setDuration(240);
+            anim.setInterpolator(new DecelerateInterpolator());
+            anim.addUpdateListener(new ValueAnimator.AnimatorUpdateListener() {
+                @Override
+                public void onAnimationUpdate(ValueAnimator a) {
+                    float f = (Float) a.getAnimatedValue();
+                    panX = fromX * (1f - f);
+                    panY = fromY * (1f - f);
+                    applyPan();
+                }
+            });
+            anim.addListener(new AnimatorListenerAdapter() {
+                @Override
+                public void onAnimationEnd(Animator a) {
+                    panX = panY = 0f;
+                    applyPan();
+                    recenterAnim = null;
+                }
+            });
+            recenterAnim = anim;
+            anim.start();
+        }
     }
 
     private static int clamp(int v, int min, int max) {
@@ -527,7 +557,7 @@ public class VirtualMouseOverlay {
         private int mode = MODE_NONE;
         private float downLocalX, downLocalY;
         private float downRawX, downRawY;
-        private float downAnchorX, downAnchorY;
+        private float downWidgetLeft, downWidgetTop, downPanX, downPanY;
         private boolean widgetDragging;
 
         private final Runnable wheelRepeat = new Runnable() {
@@ -544,8 +574,10 @@ public class VirtualMouseOverlay {
         };
 
         private void beginWidgetDrag() {
-            downAnchorX = anchorX;
-            downAnchorY = anchorY;
+            downWidgetLeft = widgetLeftX;
+            downWidgetTop = widgetTopY;
+            downPanX = panX;
+            downPanY = panY;
         }
 
         PadView(Context context) {
@@ -865,12 +897,32 @@ public class VirtualMouseOverlay {
                         }
                     }
                     if (mode == MODE_WIDGET_DRAG) {
-                        // The widget (and the pointer anchored to it) follows the finger in
-                        // stream coordinates; the picture pans only when the widget reaches
-                        // the screen edge, so every remote edge stays reachable.
-                        anchorX = clamp(downAnchorX + (event.getRawX() - downRawX), 0, svWidth());
-                        anchorY = clamp(downAnchorY + (event.getRawY() - downRawY), 0, svHeight());
-                        clampPan();
+                        // UU behavior: the widget follows the finger inside the screen.
+                        // Once it is pushed against a screen edge, further finger movement
+                        // scrolls the picture instead, so the pointer (the widget's top-left
+                        // corner) keeps travelling over the remote desktop. The picture stays
+                        // where it was scrolled to (no snap-back) until collapsed.
+                        float dx = event.getRawX() - downRawX;
+                        float dy = event.getRawY() - downRawY;
+                        float maxL = Math.max(0, screenWidth - padWidth);
+                        float maxT = Math.max(0, screenHeight - padHeight);
+                        float wantX = downWidgetLeft + dx;
+                        float wantY = downWidgetTop + dy;
+                        float wx = clamp(wantX, 0, maxL);
+                        float wy = clamp(wantY, 0, maxT);
+                        // Finger travel that cannot move the widget any further scrolls the picture
+                        float overX = wantX - wx;
+                        float overY = wantY - wy;
+                        // Keep the pointer (widget corner in stream coordinates) inside the picture
+                        float minPanX = wx - svLeft() - svWidth();
+                        float maxPanX = wx - svLeft();
+                        float minPanY = wy - svTop() - svHeight();
+                        float maxPanY = wy - svTop();
+                        panX = clamp(downPanX - overX, Math.min(minPanX, maxPanX), Math.max(minPanX, maxPanX));
+                        panY = clamp(downPanY - overY, Math.min(minPanY, maxPanY), Math.max(minPanY, maxPanY));
+                        widgetLeftX = wx;
+                        widgetTopY = wy;
+                        applyPan();
                         positionViews();
                         sendCursor(false);
                     }
