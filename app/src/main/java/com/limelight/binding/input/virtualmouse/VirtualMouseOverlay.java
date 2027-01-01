@@ -9,6 +9,7 @@ import android.graphics.Path;
 import android.graphics.RectF;
 import android.os.Handler;
 import android.os.Looper;
+import android.util.DisplayMetrics;
 import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewConfiguration;
@@ -53,11 +54,13 @@ public class VirtualMouseOverlay {
     private final IconView iconView;
     private final PadView padView;
 
-    private final int screenWidth;
-    private final int screenHeight;
+    private final float density;
+    private int screenWidth;
+    private int screenHeight;
     private final int iconSize;
-    private final int padWidth;   // includes close-button padding on both axes
-    private final int padHeight;
+    private int padWidth;   // includes close-button padding on both axes
+    private int padHeight;
+    private final View.OnLayoutChangeListener layoutListener;
 
     private boolean expanded = false;
     private boolean hidden = false;
@@ -71,15 +74,13 @@ public class VirtualMouseOverlay {
         this.prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
         this.touchSlop = ViewConfiguration.get(context).getScaledTouchSlop();
 
-        float density = context.getResources().getDisplayMetrics().density;
-        screenWidth = context.getResources().getDisplayMetrics().widthPixels;
-        screenHeight = context.getResources().getDisplayMetrics().heightPixels;
+        DisplayMetrics dm = context.getResources().getDisplayMetrics();
+        density = dm.density;
+        screenWidth = dm.widthPixels;
+        screenHeight = dm.heightPixels;
 
         iconSize = Math.round(44 * density);
-        int minDim = Math.min(screenWidth, screenHeight);
-        float padS = Math.max(minDim * 0.26f, 72 * density); // pad width without close-button padding
-        padWidth = Math.round(padS * 1.20f);
-        padHeight = Math.round(padS * 1.12f + padS * 0.20f);
+        updatePadSize();
 
         // Default position: right side, vertically centered
         centerX = prefs.getFloat(PREF_X, 0.86f) * screenWidth;
@@ -93,6 +94,85 @@ public class VirtualMouseOverlay {
         parent.addView(padView, new FrameLayout.LayoutParams(padWidth, padHeight));
 
         positionViews();
+
+        // onCreate() requests landscape, but the rotation completes asynchronously.
+        // Until then DisplayMetrics still holds the old (portrait) size, which would
+        // put the widget off-screen once the activity rotates. Re-fit to the real
+        // container size whenever it is laid out or changes (rotation, PiP, split screen).
+        layoutListener = new View.OnLayoutChangeListener() {
+            @Override
+            public void onLayoutChange(View v, int left, int top, int right, int bottom,
+                                       int oldLeft, int oldTop, int oldRight, int oldBottom) {
+                applySize(right - left, bottom - top);
+            }
+        };
+        parent.addOnLayoutChangeListener(layoutListener);
+        parent.post(new Runnable() {
+            @Override
+            public void run() {
+                refreshLayout();
+            }
+        });
+    }
+
+    private void updatePadSize() {
+        int minDim = Math.min(screenWidth, screenHeight);
+        float padS = Math.max(minDim * 0.26f, 72 * density); // pad width without close-button padding
+        padWidth = Math.round(padS * 1.20f);
+        padHeight = Math.round(padS * 1.12f + padS * 0.20f);
+    }
+
+    /** Re-fit the widget after the container size changed (e.g. rotation). */
+    public void refreshLayout() {
+        int w = parent.getWidth();
+        int h = parent.getHeight();
+        if (w <= 0 || h <= 0) {
+            DisplayMetrics dm = context.getResources().getDisplayMetrics();
+            w = dm.widthPixels;
+            h = dm.heightPixels;
+        }
+        applySize(w, h);
+    }
+
+    private void applySize(int w, int h) {
+        if (w <= 0 || h <= 0) {
+            return;
+        }
+        if (w == screenWidth && h == screenHeight) {
+            return;
+        }
+
+        // Preserve the widget's relative position when the screen dimensions change
+        float fx = screenWidth > 0 ? centerX / screenWidth : 0.86f;
+        float fy = screenHeight > 0 ? centerY / screenHeight : 0.50f;
+
+        screenWidth = w;
+        screenHeight = h;
+        updatePadSize();
+
+        centerX = fx * w;
+        centerY = fy * h;
+
+        FrameLayout.LayoutParams ip = (FrameLayout.LayoutParams) iconView.getLayoutParams();
+        ip.width = iconSize;
+        ip.height = iconSize;
+        iconView.setLayoutParams(ip);
+
+        FrameLayout.LayoutParams pp = (FrameLayout.LayoutParams) padView.getLayoutParams();
+        pp.width = padWidth;
+        pp.height = padHeight;
+        padView.setLayoutParams(pp);
+
+        positionViews();
+
+        // Keep visibility consistent with the current hidden/expanded state
+        if (hidden) {
+            iconView.setVisibility(View.GONE);
+            padView.setVisibility(View.GONE);
+        } else {
+            iconView.setVisibility(expanded ? View.GONE : View.VISIBLE);
+            padView.setVisibility(expanded ? View.VISIBLE : View.GONE);
+        }
     }
 
     public void hide() {
@@ -110,6 +190,7 @@ public class VirtualMouseOverlay {
     public void destroy() {
         handler.removeCallbacksAndMessages(null);
         padView.releaseAllButtons();
+        parent.removeOnLayoutChangeListener(layoutListener);
         parent.removeView(iconView);
         parent.removeView(padView);
     }
@@ -325,6 +406,13 @@ public class VirtualMouseOverlay {
             super(context);
             setClickable(true);
             setFocusable(false);
+        }
+
+        @Override
+        protected void onSizeChanged(int w, int h, int oldw, int oldh) {
+            super.onSizeChanged(w, h, oldw, oldh);
+            // Force geometry recomputation for the new view size
+            S = 0;
         }
 
         private void ensureGeometry() {

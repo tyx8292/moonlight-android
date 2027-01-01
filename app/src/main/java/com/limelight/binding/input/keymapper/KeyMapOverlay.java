@@ -5,6 +5,7 @@ import android.content.Context;
 import android.content.DialogInterface;
 import android.graphics.Color;
 import android.text.InputType;
+import android.util.DisplayMetrics;
 import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.View;
@@ -43,7 +44,9 @@ public class KeyMapOverlay {
     private final FrameLayout parent;
     private final KeyMapStore store;
     private final float density;
-    private final int screenW, screenH;
+    private int screenW, screenH;
+    private FrameLayout.LayoutParams toggleParams;
+    private final View.OnLayoutChangeListener layoutListener;
 
     private final FrameLayout root;
     private final Button editToggle;
@@ -106,16 +109,16 @@ public class KeyMapOverlay {
         editToggle.setAlpha(0.25f);
         editToggle.setFocusable(false);
         int toggleSize = (int) (screenH * 0.06f);
-        FrameLayout.LayoutParams tlp = new FrameLayout.LayoutParams(toggleSize, toggleSize);
-        tlp.leftMargin = Math.round(15 * density);
-        tlp.topMargin = Math.round(15 * density) + toggleSize + Math.round(8 * density);
+        toggleParams = new FrameLayout.LayoutParams(toggleSize, toggleSize);
+        toggleParams.leftMargin = Math.round(15 * density);
+        toggleParams.topMargin = Math.round(15 * density) + toggleSize + Math.round(8 * density);
         editToggle.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
                 enterEditMode();
             }
         });
-        root.addView(editToggle, tlp);
+        root.addView(editToggle, toggleParams);
 
         // Edit toolbar
         editBar = new LinearLayout(context);
@@ -159,6 +162,57 @@ public class KeyMapOverlay {
 
         root.setClickable(false);
         reload();
+
+        // onCreate() requests landscape but the rotation finishes asynchronously,
+        // so DisplayMetrics above may still describe the old orientation. Track the
+        // real container size and re-fit the buttons whenever it changes.
+        layoutListener = new View.OnLayoutChangeListener() {
+            @Override
+            public void onLayoutChange(View v, int left, int top, int right, int bottom,
+                                       int oldLeft, int oldTop, int oldRight, int oldBottom) {
+                applySize(right - left, bottom - top);
+            }
+        };
+        parent.addOnLayoutChangeListener(layoutListener);
+        parent.post(new Runnable() {
+            @Override
+            public void run() {
+                refreshLayout();
+            }
+        });
+    }
+
+    /** Re-fit buttons after the container size changed (e.g. rotation or PiP). */
+    public void refreshLayout() {
+        int w = parent.getWidth();
+        int h = parent.getHeight();
+        if (w <= 0 || h <= 0) {
+            DisplayMetrics dm = context.getResources().getDisplayMetrics();
+            w = dm.widthPixels;
+            h = dm.heightPixels;
+        }
+        applySize(w, h);
+    }
+
+    private void applySize(int w, int h) {
+        if (w <= 0 || h <= 0 || (w == screenW && h == screenH)) {
+            return;
+        }
+        screenW = w;
+        screenH = h;
+
+        if (toggleParams != null) {
+            int toggleSize = (int) (screenH * 0.06f);
+            toggleParams.width = toggleSize;
+            toggleParams.height = toggleSize;
+            toggleParams.leftMargin = Math.round(15 * density);
+            toggleParams.topMargin = Math.round(15 * density) + toggleSize + Math.round(8 * density);
+            editToggle.setLayoutParams(toggleParams);
+        }
+
+        for (KeyMapButtonView bv : buttonViews) {
+            applyLayout(bv);
+        }
     }
 
     private Button makeBarButton(String text) {
@@ -184,6 +238,7 @@ public class KeyMapOverlay {
 
     public void destroy() {
         releaseAllHeld();
+        parent.removeOnLayoutChangeListener(layoutListener);
         parent.removeView(root);
     }
 

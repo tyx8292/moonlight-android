@@ -602,6 +602,13 @@ public class Game extends Activity implements SurfaceHolder.Callback,
             // Refresh layout of OSC for possible new screen size
             virtualController.refreshLayout();
         }
+        if (virtualMouseOverlay != null) {
+            // Re-fit the floating virtual mouse for the new screen size
+            virtualMouseOverlay.refreshLayout();
+        }
+        if (keyMapOverlay != null) {
+            keyMapOverlay.refreshLayout();
+        }
     }
 
     @TargetApi(Build.VERSION_CODES.O)
