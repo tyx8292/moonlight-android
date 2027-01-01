@@ -19,6 +19,7 @@ import com.limelight.binding.video.CrashListener;
 import com.limelight.binding.video.MediaCodecDecoderRenderer;
 import com.limelight.binding.video.MediaCodecHelper;
 import com.limelight.binding.video.PerfOverlayListener;
+import com.limelight.binding.video.PerfOverlayStats;
 import com.limelight.nvstream.NvConnection;
 import com.limelight.nvstream.NvConnectionListener;
 import com.limelight.nvstream.StreamConfiguration;
@@ -2798,6 +2799,18 @@ public class Game extends Activity implements SurfaceHolder.Callback,
             @Override
             public void run() {
                 performanceOverlayView.setText(text);
+            }
+        });
+    }
+
+    @Override
+    public void onPerfUpdate(final PerfOverlayStats stats) {
+        runOnUiThread(new Runnable() {
+            @Override
+            public void run() {
+                if (keyMapOverlay != null) {
+                    keyMapOverlay.updatePerfStats(stats);
+                }
             }
         });
     }

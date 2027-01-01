@@ -23,6 +23,7 @@ import android.widget.TextView;
 import android.widget.Toast;
 
 import com.limelight.R;
+import com.limelight.binding.video.PerfOverlayStats;
 import com.limelight.nvstream.NvConnection;
 import com.limelight.nvstream.input.KeyboardPacket;
 import com.limelight.nvstream.input.MouseButtonPacket;
@@ -67,6 +68,9 @@ public class KeyMapOverlay {
 
     private final FrameLayout root;
     private final Button editToggle;
+    private final View perfToggle;
+    private FrameLayout.LayoutParams perfToggleParams;
+    private final PerfStatsBar perfStatsBar;
     private final View keyboardToggle;
     private FrameLayout.LayoutParams keyboardParams;
     private final LinearLayout editBar;
@@ -146,6 +150,30 @@ public class KeyMapOverlay {
             }
         });
         root.addView(editToggle, toggleParams);
+
+        // AxiXi-style performance stats HUD at the top of the stream
+        perfStatsBar = new PerfStatsBar(context);
+        FrameLayout.LayoutParams perfBarParams = new FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT,
+                Gravity.TOP | Gravity.CENTER_HORIZONTAL);
+        perfBarParams.topMargin = Math.round(4 * density);
+        perfBarParams.leftMargin = Math.round(8 * density);
+        perfBarParams.rightMargin = Math.round(8 * density);
+        root.addView(perfStatsBar, perfBarParams);
+
+        // Performance stats toggle right above the gear
+        perfToggle = new PerfToggleButtonView(context);
+        perfToggleParams = new FrameLayout.LayoutParams(toggleSize, toggleSize);
+        perfToggleParams.leftMargin = toggleParams.leftMargin;
+        perfToggleParams.topMargin = Math.round(15 * density);
+        perfToggle.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                perfStatsBar.toggle();
+                perfToggle.invalidate();
+            }
+        });
+        root.addView(perfToggle, perfToggleParams);
 
         // Android soft-keyboard button right below the gear
         keyboardToggle = new KeyboardButtonView(context);
@@ -320,6 +348,21 @@ public class KeyMapOverlay {
             toggleParams.leftMargin = Math.round(15 * density);
             toggleParams.topMargin = Math.round(15 * density) + toggleSize + Math.round(8 * density);
             editToggle.setLayoutParams(toggleParams);
+            if (perfToggleParams != null) {
+                perfToggleParams.width = toggleSize;
+                perfToggleParams.height = toggleSize;
+                perfToggleParams.leftMargin = toggleParams.leftMargin;
+                perfToggleParams.topMargin = Math.round(15 * density);
+                perfToggle.setLayoutParams(perfToggleParams);
+            }
+            FrameLayout.LayoutParams perfBarParams =
+                    (FrameLayout.LayoutParams) perfStatsBar.getLayoutParams();
+            perfBarParams.gravity = Gravity.TOP | (screenW >= screenH
+                    ? Gravity.CENTER_HORIZONTAL : Gravity.RIGHT);
+            perfBarParams.topMargin = Math.round(4 * density);
+            perfBarParams.leftMargin = Math.round(8 * density);
+            perfBarParams.rightMargin = Math.round(8 * density);
+            perfStatsBar.setLayoutParams(perfBarParams);
             if (keyboardParams != null) {
                 keyboardParams.width = toggleSize;
                 keyboardParams.height = toggleSize;
@@ -362,6 +405,20 @@ public class KeyMapOverlay {
 
     public boolean isEditing() {
         return editMode;
+    }
+
+    /** Push the latest structured stream stats into the compact HUD. */
+    public void updatePerfStats(PerfOverlayStats stats) {
+        if (perfStatsBar != null) {
+            perfStatsBar.update(stats);
+        }
+    }
+
+    /** Hide/restore the HUD on PiP or stream stop without changing the user's toggle. */
+    public void setPerfStatsLifecycleVisible(boolean visible) {
+        if (perfStatsBar != null) {
+            perfStatsBar.setLifecycleVisible(visible);
+        }
     }
 
     // ------------------------------------------------------------------------------------
@@ -769,6 +826,8 @@ public class KeyMapOverlay {
             }
         });
         editToggle.setVisibility(View.GONE);
+        perfToggle.setVisibility(View.GONE);
+        perfStatsBar.setVisibility(View.GONE);
         keyboardToggle.setVisibility(View.GONE);
         editBar.setVisibility(View.VISIBLE);
         configPanel.setVisibility(View.GONE);
@@ -809,6 +868,10 @@ public class KeyMapOverlay {
         editBar.setVisibility(View.GONE);
         configPanel.setVisibility(View.GONE);
         editToggle.setVisibility(View.VISIBLE);
+        perfToggle.setVisibility(View.VISIBLE);
+        perfToggle.invalidate();
+        perfStatsBar.setVisibility(perfStatsBar.isUserEnabled()
+                && perfStatsBar.getText().length() > 0 ? View.VISIBLE : View.GONE);
         keyboardToggle.setVisibility(View.VISIBLE);
         keyboardToggle.invalidate();
         for (Widget w : widgets) {
@@ -2064,6 +2127,47 @@ public class KeyMapOverlay {
                 }
             }, delay);
             delay += 25;
+        }
+    }
+
+    /** Rounded performance monitor icon button above the gear; highlights while the HUD is on. */
+    private class PerfToggleButtonView extends View {
+        private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
+
+        PerfToggleButtonView(Context c) {
+            super(c);
+            setFocusable(false);
+        }
+
+        @Override
+        protected void onDraw(Canvas canvas) {
+            float w = getWidth(), h = getHeight();
+            if (w <= 0 || h <= 0) {
+                return;
+            }
+            boolean active = perfStatsBar != null && perfStatsBar.isUserEnabled();
+            float r = Math.min(w, h) * 0.22f;
+            RectF bg = new RectF(1, 1, w - 1, h - 1);
+            paint.setStyle(Paint.Style.FILL);
+            paint.setColor(active ? 0xCC3D7BFF : 0x661E1E24);
+            canvas.drawRoundRect(bg, r, r, paint);
+            paint.setStyle(Paint.Style.STROKE);
+            paint.setStrokeWidth(Math.max(1.2f, 1.5f * density));
+            paint.setColor(active ? 0xFFFFFFFF : 0x99FFFFFF);
+            canvas.drawRoundRect(bg, r, r, paint);
+
+            float[] heights = {0.20f, 0.32f, 0.44f};
+            float[] lefts = {0.25f, 0.44f, 0.63f};
+            float bw = w * 0.12f;
+            paint.setStyle(Paint.Style.FILL);
+            paint.setColor(0xFFFFFFFF);
+            for (int i = 0; i < heights.length; i++) {
+                canvas.drawRoundRect(new RectF(w * lefts[i], h * (0.72f - heights[i]),
+                        w * lefts[i] + bw, h * 0.72f), bw * 0.3f, bw * 0.3f, paint);
+            }
+            paint.setStyle(Paint.Style.STROKE);
+            paint.setStrokeWidth(Math.max(1.2f, w * 0.02f));
+            canvas.drawLine(w * 0.21f, h * 0.75f, w * 0.79f, h * 0.75f, paint);
         }
     }
 

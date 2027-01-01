@@ -1450,28 +1450,65 @@ public class MediaCodecDecoderRenderer extends VideoDecoderRenderer implements C
         }
 
         lastFrameNumber = frameNumber;
+        activeWindowVideoStats.videoBytes += decodeUnitLength;
 
         // Flip stats windows roughly every second
         if (SystemClock.uptimeMillis() >= activeWindowVideoStats.measurementStartTimestamp + 1000) {
+            VideoStats lastTwo = new VideoStats();
+            lastTwo.add(lastWindowVideoStats);
+            lastTwo.add(activeWindowVideoStats);
+            VideoStatsFps fps = lastTwo.getFps();
+            String decoder;
+            String codecName;
+            boolean hdr = (videoFormat & MoonBridge.VIDEO_FORMAT_MASK_10BIT) != 0;
+
+            if ((videoFormat & MoonBridge.VIDEO_FORMAT_MASK_H264) != 0) {
+                decoder = avcDecoder.getName();
+                codecName = "H264";
+            } else if ((videoFormat & MoonBridge.VIDEO_FORMAT_MASK_H265) != 0) {
+                decoder = hevcDecoder.getName();
+                codecName = "HEVC";
+            } else if ((videoFormat & MoonBridge.VIDEO_FORMAT_MASK_AV1) != 0) {
+                decoder = av1Decoder.getName();
+                codecName = "AV1";
+            } else {
+                decoder = "(unknown)";
+                codecName = "???";
+            }
+
+            float decodeTimeMs = lastTwo.totalFramesReceived > 0
+                    ? (float)lastTwo.decoderTimeMs / lastTwo.totalFramesReceived
+                    : -1f;
+            long rttInfo = MoonBridge.getEstimatedRttInfo();
+            long statsElapsedMs = Math.max(1, SystemClock.uptimeMillis() - lastTwo.measurementStartTimestamp);
+
+            // Structured metrics for the AxiXi-style compact HUD
+            PerfOverlayStats stats = new PerfOverlayStats();
+            stats.width = initialWidth;
+            stats.height = initialHeight;
+            stats.targetFps = prefs.fps;
+            stats.totalFps = fps.totalFps;
+            stats.receivedFps = fps.receivedFps;
+            stats.renderedFps = fps.renderedFps;
+            stats.frameLossPercent = lastTwo.totalFrames > 0
+                    ? (float)lastTwo.framesLost / lastTwo.totalFrames * 100
+                    : 0f;
+            stats.networkLatencyMs = (int)(rttInfo >> 32);
+            stats.networkLatencyVarianceMs = (int)rttInfo;
+            stats.decodeTimeMs = decodeTimeMs;
+            stats.hostProcessingLatencyMinMs = (float)lastTwo.minHostProcessingLatency / 10;
+            stats.hostProcessingLatencyMaxMs = (float)lastTwo.maxHostProcessingLatency / 10;
+            stats.hostProcessingLatencyAvgMs = lastTwo.framesWithHostProcessingLatency > 0
+                    ? (float)lastTwo.totalHostProcessingLatency / 10 / lastTwo.framesWithHostProcessingLatency
+                    : 0f;
+            stats.networkRateKbps = lastTwo.videoBytes * 8f / statsElapsedMs;
+            stats.hdr = hdr;
+            stats.codecName = codecName;
+            if (perfListener != null) {
+                perfListener.onPerfUpdate(stats);
+            }
+
             if (prefs.enablePerfOverlay) {
-                VideoStats lastTwo = new VideoStats();
-                lastTwo.add(lastWindowVideoStats);
-                lastTwo.add(activeWindowVideoStats);
-                VideoStatsFps fps = lastTwo.getFps();
-                String decoder;
-
-                if ((videoFormat & MoonBridge.VIDEO_FORMAT_MASK_H264) != 0) {
-                    decoder = avcDecoder.getName();
-                } else if ((videoFormat & MoonBridge.VIDEO_FORMAT_MASK_H265) != 0) {
-                    decoder = hevcDecoder.getName();
-                } else if ((videoFormat & MoonBridge.VIDEO_FORMAT_MASK_AV1) != 0) {
-                    decoder = av1Decoder.getName();
-                } else {
-                    decoder = "(unknown)";
-                }
-
-                float decodeTimeMs = (float)lastTwo.decoderTimeMs / lastTwo.totalFramesReceived;
-                long rttInfo = MoonBridge.getEstimatedRttInfo();
                 StringBuilder sb = new StringBuilder();
                 sb.append(context.getString(R.string.perf_overlay_streamdetails, initialWidth + "x" + initialHeight, fps.totalFps)).append('\n');
                 sb.append(context.getString(R.string.perf_overlay_decoder, decoder)).append('\n');

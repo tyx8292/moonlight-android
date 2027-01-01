@@ -131,8 +131,8 @@ android {
         minSdk 21
         targetSdk 36
 
-        versionName "12.2-tyx.21"
-        versionCode = 335
+        versionName "12.2-tyx.22"
+        versionCode = 336
 
         // Generate native debug symbols to allow Google Play to symbolicate our native crashes
         ndk.debugSymbolLevel = 'FULL'
