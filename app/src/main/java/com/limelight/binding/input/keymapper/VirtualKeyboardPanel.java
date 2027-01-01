@@ -331,18 +331,22 @@ public class VirtualKeyboardPanel {
         TextView tv = text(title, 14, TEXT, false);
         tv.setGravity(Gravity.CENTER);
         tv.setSingleLine(true);
+        tv.setEllipsize(android.text.TextUtils.TruncateAt.END);
         FrameLayout.LayoutParams tl = new FrameLayout.LayoutParams(
-                FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT);
-        tl.gravity = Gravity.CENTER;
-        bar.addView(tv, tl);
-
+                FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT);
+        tl.leftMargin = dp(52);
+        tl.rightMargin = dp(52);
         if (right != null) {
+            right.measure(View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED),
+                    View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED));
+            tl.rightMargin = right.getMeasuredWidth() + dp(20);
             FrameLayout.LayoutParams rl = new FrameLayout.LayoutParams(
                     FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT);
             rl.gravity = Gravity.RIGHT | Gravity.CENTER_VERTICAL;
             rl.rightMargin = dp(10);
             bar.addView(right, rl);
         }
+        bar.addView(tv, tl);
         return bar;
     }
 
@@ -772,12 +776,12 @@ public class VirtualKeyboardPanel {
         // row 1: 4 cards
         LinearLayout row1 = new LinearLayout(context);
         row1.setOrientation(LinearLayout.HORIZONTAL);
-        String[] t1 = {"一键隐藏所有按键", "界面快捷放大", "鼠标右键模式", "轮盘功能夹"};
+        String[] t1 = {"一键隐藏所有按键", "界面快捷放大", "鼠标右键模式", "操作轮盘"};
         String[] d1 = {
                 "点击可隐藏所有虚拟按键，再次点击可恢复按键显示",
                 "按下后可双指缩放界面，释放手指后恢复原始画面大小",
                 "按下后左键替换为右键，适用于右键行走等场景",
-                "整合多个按键，通过滑动轮盘操作按键，适合收纳技能按键"
+                "整合多个按键，按住展开轮盘，滑动选择技能按键"
         };
         int[] g1 = {GlyphView.G_HIDE, GlyphView.G_ZOOM, GlyphView.G_MOUSE, GlyphView.G_WHEEL};
         for (int i = 0; i < 4; i++) {
@@ -799,9 +803,9 @@ public class VirtualKeyboardPanel {
         // row 2: 3 cards
         LinearLayout row2 = new LinearLayout(context);
         row2.setOrientation(LinearLayout.HORIZONTAL);
-        String[] t2 = {"列表功能夹", "宏按键", "键盘输入"};
+        String[] t2 = {"收纳盒", "宏按键", "键盘输入"};
         String[] d2 = {
-                "收纳多个按键，通过展开列表操作按键，适合功能、锁定类按键",
+                "将多个按键收纳进盒子，点击展开后选择按键，适合功能、锁定类按键",
                 "可自定义多个按键连续操作，实现一键连招",
                 "用于展开键盘输入，配合宏按键可实现触发按键后展开键盘"
         };
@@ -987,8 +991,8 @@ public class VirtualKeyboardPanel {
         TextView next = blueButton("下一步", 13, new View.OnClickListener() {
             @Override
             public void onClick(View v) {
-                if (picked.size() < 2 || picked.size() > 6) {
-                    toast("请选择 2~6 个按钮");
+                if (picked.size() < 2 || picked.size() > 9) {
+                    toast("请选择 2~9 个按钮");
                     return;
                 }
                 editSlots = new ArrayList<>();
@@ -1001,18 +1005,37 @@ public class VirtualKeyboardPanel {
                 navigate(funcEditPage);
             }
         });
-        next.setAlpha(picked.size() >= 2 && picked.size() <= 6 ? 1f : 0.35f);
-        root.addView(buildHeader(span("选中按钮以添加到功能夹（", "至少添加2个，最多6个", "）"), next), headerLp());
+        next.setAlpha(picked.size() >= 2 && picked.size() <= 9 ? 1f : 0.35f);
+        root.addView(buildHeader(span("选中按钮以添加到" + (KeyMapProfile.FUNC_WHEEL_MENU.equals(funcKind) ? "操作轮盘" : "收纳盒") + "（", "至少添加2个，最多9个", "）"), next), headerLp());
 
-        FrameLayout content = new FrameLayout(context);
-        content.setBackgroundColor(BG);
+        ScrollView scroll = new ScrollView(context);
+        scroll.setBackgroundColor(BG);
+        LinearLayout content = new LinearLayout(context);
+        content.setOrientation(LinearLayout.VERTICAL);
+        content.setGravity(Gravity.CENTER_HORIZONTAL);
+        content.setPadding(dp(12), dp(16), dp(12), dp(16));
         List<KeyMapProfile.Entry> entries = listener.entries();
+        List<KeyMapProfile.Entry> candidates = new ArrayList<>();
         if (entries != null) {
-            for (final KeyMapProfile.Entry e : entries) {
-                if (!KeyMapProfile.TYPE_KEY.equals(e.type)) {
+            for (KeyMapProfile.Entry e : entries) {
+                if (KeyMapProfile.TYPE_KEY.equals(e.type)) {
+                    candidates.add(e);
+                }
+            }
+        }
+        int cols = 4;
+        int circleSize = dp(62);
+        for (int r = 0; r < (candidates.size() + cols - 1) / cols; r++) {
+            LinearLayout row = new LinearLayout(context);
+            row.setOrientation(LinearLayout.HORIZONTAL);
+            row.setGravity(Gravity.CENTER);
+            for (int c = 0; c < cols; c++) {
+                int idx = r * cols + c;
+                if (idx >= candidates.size()) {
+                    row.addView(spacer(circleSize, circleSize), new LinearLayout.LayoutParams(circleSize, circleSize));
                     continue;
                 }
-                final int size = dp(52);
+                final KeyMapProfile.Entry e = candidates.get(idx);
                 PickCircleView circle = new PickCircleView(context, e.label, picked.contains(e));
                 circle.setOnClickListener(new View.OnClickListener() {
                     @Override
@@ -1020,8 +1043,8 @@ public class VirtualKeyboardPanel {
                         if (picked.contains(e)) {
                             picked.remove(e);
                         } else {
-                            if (picked.size() >= 6) {
-                                toast("最多选择 6 个按钮");
+                            if (picked.size() >= 9) {
+                                toast("最多选择 9 个按钮");
                                 return;
                             }
                             picked.add(e);
@@ -1029,13 +1052,16 @@ public class VirtualKeyboardPanel {
                         show(funcSelectPage);
                     }
                 });
-                FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(size, size);
-                lp.leftMargin = clampInt(Math.round(e.x * W - size / 2f), 0, Math.max(0, W - size));
-                lp.topMargin = clampInt(Math.round(e.y * (H - dp(46)) - size / 2f), 0, Math.max(0, H - dp(46) - size));
-                content.addView(circle, lp);
+                LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(circleSize, circleSize);
+                lp.setMargins(dp(6), dp(6), dp(6), dp(6));
+                row.addView(circle, lp);
             }
+            content.addView(row, new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT));
         }
-        root.addView(content, contentLp());
+        scroll.addView(content, new ScrollView.LayoutParams(
+                ScrollView.LayoutParams.MATCH_PARENT, ScrollView.LayoutParams.WRAP_CONTENT));
+        root.addView(scroll, contentLp());
     }
 
     // ------------------------------------------------------------------------------------
@@ -1053,8 +1079,8 @@ public class VirtualKeyboardPanel {
         TextView addBtn = blueButton("＋ 添加栏位", 12, new View.OnClickListener() {
             @Override
             public void onClick(View v) {
-                if (editSlots.size() >= 6) {
-                    toast("最多 6 个栏位");
+                if (editSlots.size() >= 9) {
+                    toast("最多 9 个栏位");
                     return;
                 }
                 editSlots.add(new KeyMapProfile.Slot("", new int[0]));
@@ -1094,7 +1120,7 @@ public class VirtualKeyboardPanel {
         });
         actions.addView(saveBtn);
 
-        root.addView(buildHeader("编辑功能夹", actions), headerLp());
+        root.addView(buildHeader(isWheel ? "编辑操作轮盘" : "编辑收纳盒", actions), headerLp());
 
         FrameLayout content = new FrameLayout(context);
         int size = dp(300);
@@ -1145,7 +1171,7 @@ public class VirtualKeyboardPanel {
         } else {
             List<KeyMapProfile.Entry> list = listener.entries();
             int n = list == null ? 0 : list.size();
-            String label = isWheel ? "轮盘功能夹" : "列表功能夹";
+            String label = isWheel ? "操作轮盘" : "收纳盒";
             KeyMapProfile.Entry e = KeyMapProfile.Entry.func(
                     isWheel ? KeyMapProfile.FUNC_WHEEL_MENU : KeyMapProfile.FUNC_LIST_MENU,
                     label, 0.55f + (n % 3) * 0.05f, 0.50f, isWheel ? 130f : 64f, 0.72f);
@@ -1600,6 +1626,10 @@ public class VirtualKeyboardPanel {
             }
             float cx = w / 2f, cy = h / 2f;
             float r = Math.min(w, h) / 2f - 2f * d;
+            if (!wheel) {
+                drawBoxPreview(canvas, w, h);
+                return;
+            }
             int n = Math.max(1, slots.size());
 
             paint.setStyle(Paint.Style.FILL);
@@ -1640,6 +1670,67 @@ public class VirtualKeyboardPanel {
             canvas.drawText("×", cx, cy - (fm.ascent + fm.descent) / 2f, paint);
         }
 
+        private float boxPad() {
+            return dp(58);
+        }
+
+        private RectF boxCellRect(int index, float w, float h) {
+            int n = Math.max(1, slots.size());
+            int cols = 2;
+            int rows = (n + cols - 1) / cols;
+            float gap = dp(4);
+            float left = boxPad() + gap;
+            float top = gap;
+            float areaW = w - boxPad() - gap;
+            float areaH = h - gap;
+            float cellW = (areaW - gap * (cols + 1)) / cols;
+            float cellH = (areaH - gap * (rows + 1)) / rows;
+            int c = index % cols;
+            int r = index / cols;
+            float x = left + c * (cellW + gap);
+            float y = top + gap + r * (cellH + gap);
+            return new RectF(x, y, x + cellW, y + cellH);
+        }
+
+        private void drawBoxPreview(Canvas canvas, float w, float h) {
+            int n = Math.max(1, slots.size());
+            float gap = dp(4);
+            paint.setStyle(Paint.Style.FILL);
+            paint.setColor(0xCC5A5A5A);
+            canvas.drawRoundRect(new RectF(boxPad(), gap, w - gap, h - gap), dp(10), dp(10), paint);
+
+            // Blue close button on the left, matching the reference storage box
+            float cx = boxPad() / 2f, cy = h / 2f, cr = dp(22);
+            paint.setColor(BLUE);
+            canvas.drawCircle(cx, cy, cr, paint);
+            paint.setStyle(Paint.Style.STROKE);
+            paint.setStrokeWidth(2f * d);
+            paint.setColor(0xFFFFFFFF);
+            paint.setStrokeCap(Paint.Cap.ROUND);
+            float k = cr * 0.36f;
+            canvas.drawLine(cx - k, cy - k, cx + k, cy + k, paint);
+            canvas.drawLine(cx + k, cy - k, cx - k, cy + k, paint);
+
+            paint.setStyle(Paint.Style.FILL);
+            for (int i = 0; i < n; i++) {
+                RectF cell = boxCellRect(i, w, h);
+                paint.setColor(0xDD7A7A7A);
+                canvas.drawRoundRect(cell, dp(8), dp(8), paint);
+                KeyMapProfile.Slot s = slots.get(i);
+                String label = s.label == null || s.label.isEmpty() ? String.valueOf(i + 1) : s.label;
+                paint.setColor(s.codes == null || s.codes.length == 0 ? 0xFFCCCCCC : 0xFFFFFFFF);
+                paint.setTextAlign(Paint.Align.CENTER);
+                float size = Math.min(cell.height() * 0.42f, dp(14));
+                paint.setTextSize(size);
+                float m = paint.measureText(label);
+                if (m > cell.width() * 0.82f && m > 0) {
+                    paint.setTextSize(size * (cell.width() * 0.82f) / m);
+                }
+                Paint.FontMetrics fm = paint.getFontMetrics();
+                canvas.drawText(label, cell.centerX(), cell.centerY() - (fm.ascent + fm.descent) / 2f, paint);
+            }
+        }
+
         private void drawSlotText(Canvas canvas, KeyMapProfile.Slot s, float x, float y, float textSize) {
             String label = s.label;
             if (label == null || label.isEmpty()) {
@@ -1662,9 +1753,21 @@ public class VirtualKeyboardPanel {
             if (event.getActionMasked() == android.view.MotionEvent.ACTION_UP) {
                 float cx = getWidth() / 2f, cy = getHeight() / 2f;
                 float r = Math.min(getWidth(), getHeight()) / 2f;
+                int n = Math.max(1, slots.size());
+                if (!wheel) {
+                    if (event.getX() < boxPad() || tap == null) {
+                        return true;
+                    }
+                    for (int i = 0; i < n; i++) {
+                        if (boxCellRect(i, getWidth(), getHeight()).contains(event.getX(), event.getY())) {
+                            tap.onTap(i);
+                            break;
+                        }
+                    }
+                    return true;
+                }
                 float dx = event.getX() - cx, dy = event.getY() - cy;
                 if ((float) Math.hypot(dx, dy) < r * 0.88f) {
-                    int n = Math.max(1, slots.size());
                     int idx = 0;
                     if (n > 1) {
                         double deg = Math.toDegrees(Math.atan2(dy, dx)) + 90.0;

@@ -20,6 +20,10 @@ public class KeyMapMenuView extends View {
         void onListTap(KeyMapMenuView v);
         void onEditTap(KeyMapMenuView v);
         void onMoveStep(KeyMapMenuView v, float dx, float dy);
+        /** Wheel-menu only: open the full-screen radial wheel and forward this gesture. */
+        void onExpandRequest(KeyMapMenuView v);
+        void onExpandMove(KeyMapMenuView v, float rawX, float rawY);
+        void onExpandUp(KeyMapMenuView v, float rawX, float rawY);
     }
 
     private final float density;
@@ -75,7 +79,7 @@ public class KeyMapMenuView extends View {
     }
 
     private int slotCount() {
-        return Math.min(6, entry.slots.size());
+        return Math.min(9, entry.slots.size());
     }
 
     private int sectorAt(float lx, float ly) {
@@ -217,15 +221,13 @@ public class KeyMapMenuView extends View {
                 downRawX = prevRawX = event.getRawX();
                 downRawY = prevRawY = event.getRawY();
                 dragged = false;
-                if (editMode) {
+                if (editMode || isList) {
                     return true;
                 }
-                if (isList) {
-                    return true;
+                // 操作轮盘: open the big radial wheel and forward this same finger to it
+                if (listener != null) {
+                    listener.onExpandRequest(this);
                 }
-                expanded = true;
-                hovered = sectorAt(event.getX(), event.getY());
-                invalidate();
                 return true;
             case MotionEvent.ACTION_MOVE:
                 if (editMode) {
@@ -239,9 +241,8 @@ public class KeyMapMenuView extends View {
                     }
                     prevRawX = event.getRawX();
                     prevRawY = event.getRawY();
-                } else if (!isList && expanded) {
-                    hovered = sectorAt(event.getX(), event.getY());
-                    invalidate();
+                } else if (!isList && listener != null) {
+                    listener.onExpandMove(this, event.getRawX(), event.getRawY());
                 }
                 return true;
             case MotionEvent.ACTION_UP:
@@ -259,23 +260,21 @@ public class KeyMapMenuView extends View {
                     }
                     return true;
                 }
-                if (expanded) {
-                    int idx = sectorAt(event.getX(), event.getY());
-                    expanded = false;
-                    hovered = -1;
-                    invalidate();
-                    if (idx >= 0 && listener != null) {
-                        listener.onSlotTriggered(this, idx);
-                    }
+                if (listener != null) {
+                    listener.onExpandUp(this, event.getRawX(), event.getRawY());
                 }
+                expanded = false;
+                hovered = -1;
+                invalidate();
                 return true;
             case MotionEvent.ACTION_CANCEL:
-                if (expanded) {
-                    expanded = false;
-                    hovered = -1;
-                    invalidate();
-                }
+                expanded = false;
+                hovered = -1;
+                invalidate();
                 dragged = false;
+                if (!editMode && !isList && listener != null) {
+                    listener.onExpandUp(this, -10000f, -10000f);
+                }
                 return true;
             default:
                 return false;

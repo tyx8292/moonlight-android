@@ -86,7 +86,8 @@ public class KeyMapOverlay {
     private int floatingMx, floatingMy;
 
     private View listScrim = null;
-    private LinearLayout listPopup = null;
+    private View listPopup = null;
+    private KeyMapRadialMenuView radialMenu = null;
 
     private static class Widget {
         KeyMapProfile.Entry entry;
@@ -397,7 +398,7 @@ public class KeyMapOverlay {
                 public void onListTap(KeyMapMenuView view) {
                     Widget w = widgetByView.get(view);
                     if (w != null) {
-                        showListPopup(w);
+                        showStorageBox(w);
                     }
                 }
 
@@ -414,6 +415,30 @@ public class KeyMapOverlay {
                     Widget w = widgetByView.get(view);
                     if (w != null) {
                         moveEntry(w, dx, dy);
+                    }
+                }
+
+                @Override
+                public void onExpandRequest(KeyMapMenuView view) {
+                    Widget w = widgetByView.get(view);
+                    if (w != null) {
+                        showRadialMenu(w);
+                    }
+                }
+
+                @Override
+                public void onExpandMove(KeyMapMenuView view, float rawX, float rawY) {
+                    if (radialMenu != null) {
+                        radialMenu.feedMove(toRootX(rawX), toRootY(rawY));
+                    }
+                }
+
+                @Override
+                public void onExpandUp(KeyMapMenuView view, float rawX, float rawY) {
+                    if (radialMenu != null) {
+                        radialMenu.feedUp(toRootX(rawX), toRootY(rawY));
+                    } else {
+                        dismissRadialMenu();
                     }
                 }
             });
@@ -647,11 +672,13 @@ public class KeyMapOverlay {
         t.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f);
         t.setTextColor(0xFFFFFFFF);
         t.setGravity(Gravity.CENTER);
+        t.setIncludeFontPadding(false);
         t.setSingleLine(true);
-        t.setPadding(dp(8), dp(5), dp(8), dp(5));
+        t.setMinHeight(dp(28));
+        t.setPadding(dp(10), dp(6), dp(10), dp(6));
         t.setBackground(roundBg(primary ? BLUE : 0xFF2A2A32, dp(6)));
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+                LinearLayout.LayoutParams.WRAP_CONTENT, dp(28));
         lp.rightMargin = dp(5);
         t.setLayoutParams(lp);
         t.setOnClickListener(l);
@@ -831,7 +858,11 @@ public class KeyMapOverlay {
         name.setText(nm + " ✎");
         name.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
         name.setTextColor(TEXT);
-        name.setPadding(dp(4), dp(4), dp(8), dp(4));
+        name.setGravity(Gravity.CENTER_VERTICAL);
+        name.setIncludeFontPadding(false);
+        name.setSingleLine(true);
+        name.setPadding(dp(4), 0, dp(8), 0);
+        name.setLayoutParams(new LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, dp(30)));
         name.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
@@ -851,10 +882,20 @@ public class KeyMapOverlay {
                 }
             }));
         } else if (e.isFunc(KeyMapProfile.FUNC_WHEEL_MENU) || e.isFunc(KeyMapProfile.FUNC_LIST_MENU)) {
-            row1.addView(cfgBtn("编辑功能夹", new View.OnClickListener() {
+            row1.addView(cfgBtn("编辑按键", new View.OnClickListener() {
                 @Override
                 public void onClick(View v) {
                     panel.openMenuFlow(e, e.func);
+                }
+            }));
+            row1.addView(cfgBtn("预览展开", new View.OnClickListener() {
+                @Override
+                public void onClick(View v) {
+                    if (e.isFunc(KeyMapProfile.FUNC_WHEEL_MENU)) {
+                        showRadialMenu(w);
+                    } else {
+                        showStorageBox(w);
+                    }
                 }
             }));
         } else if (e.isFunc(KeyMapProfile.FUNC_MACRO)) {
@@ -943,7 +984,7 @@ public class KeyMapOverlay {
             }
         });
         row2.addView(sizeMinus);
-        row2.addView(sizeSb, new LinearLayout.LayoutParams(0, dp(34), 1f));
+        row2.addView(sizeSb, new LinearLayout.LayoutParams(0, dp(30), 1f));
         row2.addView(sizePlus);
         row2.addView(sizeVal);
 
@@ -972,7 +1013,7 @@ public class KeyMapOverlay {
                 store.save();
             }
         });
-        row2.addView(alphaSb, new LinearLayout.LayoutParams(0, dp(34), 1f));
+        row2.addView(alphaSb, new LinearLayout.LayoutParams(0, dp(30), 1f));
         row2.addView(alphaVal);
         configPanel.addView(row2);
 
@@ -1012,8 +1053,8 @@ public class KeyMapOverlay {
             if (e.isFunc(KeyMapProfile.FUNC_HIDE)) return "隐藏";
             if (e.isFunc(KeyMapProfile.FUNC_ZOOM)) return "放大";
             if (e.isFunc(KeyMapProfile.FUNC_RIGHTCLICK)) return "右键";
-            if (e.isFunc(KeyMapProfile.FUNC_WHEEL_MENU)) return "轮盘功能夹";
-            if (e.isFunc(KeyMapProfile.FUNC_LIST_MENU)) return "列表功能夹";
+            if (e.isFunc(KeyMapProfile.FUNC_WHEEL_MENU)) return "操作轮盘";
+            if (e.isFunc(KeyMapProfile.FUNC_LIST_MENU)) return "收纳盒";
             if (e.isFunc(KeyMapProfile.FUNC_MACRO)) return "宏";
             if (e.isFunc(KeyMapProfile.FUNC_KEYBOARD)) return "键盘";
             if (e.isFunc(KeyMapProfile.FUNC_LOOK)) return "视角";
@@ -1052,8 +1093,13 @@ public class KeyMapOverlay {
         t.setText(s);
         t.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
         t.setTextColor(0xFFC8C8D2);
-        t.setPadding(dp(4), 0, dp(4), 0);
+        t.setGravity(Gravity.CENTER_VERTICAL);
+        t.setIncludeFontPadding(false);
         t.setSingleLine(true);
+        t.setPadding(dp(4), 0, dp(4), 0);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT, dp(30));
+        t.setLayoutParams(lp);
         return t;
     }
 
@@ -1063,11 +1109,12 @@ public class KeyMapOverlay {
         t.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
         t.setTextColor(0xFFFFFFFF);
         t.setGravity(Gravity.CENTER);
+        t.setIncludeFontPadding(false);
         t.setSingleLine(true);
-        t.setPadding(dp(9), dp(5), dp(9), dp(5));
+        t.setPadding(dp(9), 0, dp(9), 0);
         t.setBackground(roundBg(0xFF3A3A44, dp(6)));
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+                LinearLayout.LayoutParams.WRAP_CONTENT, dp(30));
         lp.leftMargin = dp(6);
         t.setLayoutParams(lp);
         t.setOnClickListener(l);
@@ -1079,10 +1126,13 @@ public class KeyMapOverlay {
         t.setText((active ? "● " : "○ ") + label);
         t.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
         t.setTextColor(active ? 0xFFFFFFFF : 0xFFB8B8C4);
-        t.setPadding(dp(10), dp(5), dp(10), dp(5));
+        t.setGravity(Gravity.CENTER);
+        t.setIncludeFontPadding(false);
+        t.setSingleLine(true);
+        t.setPadding(dp(10), 0, dp(10), 0);
         t.setBackground(roundBg(active ? BLUE : 0xFF3A3A44, dp(6)));
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+                LinearLayout.LayoutParams.WRAP_CONTENT, dp(30));
         lp.leftMargin = dp(6);
         t.setLayoutParams(lp);
         t.setOnClickListener(l);
@@ -1463,16 +1513,60 @@ public class KeyMapOverlay {
     }
 
     // ------------------------------------------------------------------------------------
-    // List clip popup
+    // 操作轮盘 (full-screen radial wheel) & 收纳盒 (storage box)
     // ------------------------------------------------------------------------------------
 
-    private void showListPopup(final Widget w) {
-        if (editMode) {
+    private float toRootX(float rawX) {
+        int[] loc = new int[2];
+        root.getLocationOnScreen(loc);
+        return rawX - loc[0];
+    }
+
+    private float toRootY(float rawY) {
+        int[] loc = new int[2];
+        root.getLocationOnScreen(loc);
+        return rawY - loc[1];
+    }
+
+    private void showRadialMenu(final Widget w) {
+        dismissListPopup();
+        List<KeyMapProfile.Slot> slots = w.entry.slots;
+        if (slots == null || slots.size() < 2) {
             return;
         }
+        float radius = Math.min(screenW, screenH) * 0.36f;
+        float minC = radius + dp(8);
+        float cx = clamp(w.entry.x * screenW, minC, Math.max(minC, screenW - minC));
+        float cy = clamp(w.entry.y * screenH, minC, Math.max(minC, screenH - minC));
+        KeyMapRadialMenuView menu = new KeyMapRadialMenuView(context, slots, cx, cy, radius);
+        menu.setListener(new KeyMapRadialMenuView.Listener() {
+            @Override
+            public void onSlot(int index) {
+                handleMenuSlot(w, index);
+                dismissRadialMenu();
+            }
+
+            @Override
+            public void onDismiss() {
+                dismissRadialMenu();
+            }
+        });
+        root.addView(menu, new FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
+        radialMenu = menu;
+    }
+
+    private void dismissRadialMenu() {
+        if (radialMenu != null) {
+            root.removeView(radialMenu);
+            radialMenu = null;
+        }
+    }
+
+    private void showStorageBox(final Widget w) {
         dismissListPopup();
         final List<KeyMapProfile.Slot> slots = w.entry.slots;
-        if (slots.isEmpty()) {
+        if (slots == null || slots.isEmpty()) {
             return;
         }
         FrameLayout scrim = new FrameLayout(context);
@@ -1487,47 +1581,116 @@ public class KeyMapOverlay {
         root.addView(scrim, new FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
 
-        LinearLayout list = new LinearLayout(context);
-        list.setOrientation(LinearLayout.VERTICAL);
+        // Non-clickable container: taps outside the panel fall through to the scrim.
+        FrameLayout box = new FrameLayout(context);
+        box.setClickable(false);
+
+        int cellW = dp(56);
+        int cellH = dp(42);
+        int gap = dp(5);
+        int cols = 2;
+        int rows = (slots.size() + cols - 1) / cols;
+        int panelW = cols * cellW + (cols + 1) * gap;
+        int panelH = rows * cellH + (rows + 1) * gap;
+        int closeSize = dp(54);
+
+        LinearLayout panel = new LinearLayout(context);
+        panel.setOrientation(LinearLayout.VERTICAL);
         GradientDrawable bg = new GradientDrawable();
-        bg.setColor(0xF2202028);
+        bg.setColor(0xB8585858);
         bg.setCornerRadius(dp(10));
-        list.setBackground(bg);
-        list.setPadding(dp(6), dp(6), dp(6), dp(6));
-        for (int i = 0; i < slots.size(); i++) {
-            final KeyMapProfile.Slot s = slots.get(i);
-            TextView item = new TextView(context);
-            item.setText(s.label == null || s.label.isEmpty() ? String.valueOf(i + 1) : s.label);
-            item.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
-            item.setTextColor(TEXT);
-            item.setGravity(Gravity.CENTER);
-            item.setPadding(dp(18), dp(8), dp(18), dp(8));
-            item.setOnClickListener(new View.OnClickListener() {
-                @Override
-                public void onClick(View v) {
-                    quickTap(s.codes);
-                    dismissListPopup();
+        panel.setBackground(bg);
+        panel.setPadding(0, 0, 0, 0);
+        for (int r = 0; r < rows; r++) {
+            LinearLayout row = new LinearLayout(context);
+            row.setOrientation(LinearLayout.HORIZONTAL);
+            for (int c = 0; c < cols; c++) {
+                final int idx = r * cols + c;
+                if (idx >= slots.size()) {
+                    View placeholder = new View(context);
+                    row.addView(placeholder, new LinearLayout.LayoutParams(cellW, cellH));
+                    continue;
                 }
-            });
-            list.addView(item);
+                final KeyMapProfile.Slot s = slots.get(idx);
+                TextView cell = new TextView(context);
+                cell.setText(s.label == null || s.label.isEmpty() ? String.valueOf(idx + 1) : s.label);
+                cell.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
+                cell.setTextColor(TEXT);
+                cell.setGravity(Gravity.CENTER);
+                cell.setIncludeFontPadding(false);
+                cell.setSingleLine(true);
+                cell.setEllipsize(android.text.TextUtils.TruncateAt.END);
+                GradientDrawable cellBg = new GradientDrawable();
+                cellBg.setColor(0xDD7A7A7A);
+                cellBg.setCornerRadius(dp(8));
+                cell.setBackground(cellBg);
+                LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(cellW, cellH);
+                clp.leftMargin = c == 0 ? gap : 0;
+                clp.rightMargin = c == cols - 1 ? gap : 0;
+                clp.topMargin = gap;
+                clp.bottomMargin = gap;
+                cell.setOnClickListener(new View.OnClickListener() {
+                    @Override
+                    public void onClick(View v) {
+                        if (!editMode) {
+                            quickTap(s.codes);
+                        }
+                        dismissListPopup();
+                    }
+                });
+                row.addView(cell, clp);
+            }
+            panel.addView(row, new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT));
         }
-        int itemH = dp(40);
-        int listW = dp(96);
-        int listH = itemH * slots.size() + dp(12);
-        int left = clampInt(Math.round(w.entry.x * screenW - listW / 2f), dp(4), Math.max(dp(4), screenW - listW - dp(4)));
-        int top = Math.round(w.entry.y * screenH - w.entry.sizeDp * density / 2f - listH - dp(8));
-        if (top < dp(4)) {
-            top = clampInt(Math.round(w.entry.y * screenH + w.entry.sizeDp * density / 2f + dp(8)), dp(4), Math.max(dp(4), screenH - listH - dp(4)));
-        }
-        FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(listW, listH);
-        lp.leftMargin = left;
-        lp.topMargin = top;
-        root.addView(list, lp);
+
+        TextView close = new TextView(context);
+        close.setText("×");
+        close.setTextSize(TypedValue.COMPLEX_UNIT_SP, 26);
+        close.setTextColor(0xFFFFFFFF);
+        close.setGravity(Gravity.CENTER);
+        close.setIncludeFontPadding(false);
+        GradientDrawable closeBg = new GradientDrawable();
+        closeBg.setColor(0xFF3D7BFF);
+        closeBg.setShape(GradientDrawable.OVAL);
+        close.setBackground(closeBg);
+        close.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                dismissListPopup();
+            }
+        });
+
+        int groupW = closeSize + gap + panelW;
+        int groupH = Math.max(closeSize, panelH);
+        float widgetCx = w.entry.x * screenW;
+        float widgetCy = w.entry.y * screenH;
+        int left = clampInt(Math.round(widgetCx - groupW / 2f), dp(6), Math.max(dp(6), screenW - groupW - dp(6)));
+        int top = clampInt(Math.round(widgetCy - groupH / 2f), dp(6), Math.max(dp(6), screenH - groupH - dp(6)));
+        boolean closeOnLeft = left >= dp(6);
+        int closeLeft = closeOnLeft ? left : left + groupW - closeSize;
+        int panelLeft = closeOnLeft ? left + closeSize + gap : left;
+        int closeTop = top + (groupH - closeSize) / 2;
+        int panelTop = top + (groupH - panelH) / 2;
+
+        FrameLayout.LayoutParams cp = new FrameLayout.LayoutParams(closeSize, closeSize);
+        cp.leftMargin = closeLeft;
+        cp.topMargin = closeTop;
+        box.addView(close, cp);
+
+        FrameLayout.LayoutParams pp = new FrameLayout.LayoutParams(panelW, panelH);
+        pp.leftMargin = panelLeft;
+        pp.topMargin = panelTop;
+        box.addView(panel, pp);
+
+        root.addView(box, new FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
         listScrim = scrim;
-        listPopup = list;
+        listPopup = box;
     }
 
     private void dismissListPopup() {
+        dismissRadialMenu();
         if (listPopup != null) {
             root.removeView(listPopup);
             listPopup = null;
