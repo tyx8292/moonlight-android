@@ -1065,7 +1065,7 @@ public class KeyMapOverlay {
 
         // Row 4 (操作轮盘 only): expanded radial wheel diameter
         if (e.isFunc(KeyMapProfile.FUNC_WHEEL_MENU)) {
-            final float[] expandSteps = new float[]{0.65f, 0.85f, 1.0f, 1.2f, 1.4f};
+            final float[] expandSteps = new float[]{0.40f, 0.60f, 0.80f, 1.0f, 1.4f};
             final int[] expandIdx = {nearestStep(expandSteps, e.expandedScale)};
             LinearLayout row4 = new LinearLayout(context);
             row4.setOrientation(LinearLayout.HORIZONTAL);

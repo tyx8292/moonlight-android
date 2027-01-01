@@ -161,7 +161,7 @@ public class KeyMapRadialMenuView extends View {
         paint.setStrokeWidth(1.5f * density);
         paint.setColor(0xCCFFFFFF);
         canvas.drawCircle(cx, cy, inner, paint);
-        paint.setStrokeWidth(Math.max(2f * density, inner * 0.14f));
+        paint.setStrokeWidth(Math.min(Math.max(2f * density, inner * 0.14f), inner * 0.45f));
         paint.setStrokeCap(Paint.Cap.ROUND);
         paint.setColor(0xFFFFFFFF);
         float k = inner * 0.36f;
