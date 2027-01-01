@@ -9,7 +9,6 @@ import android.content.SharedPreferences;
 import android.graphics.Canvas;
 import android.graphics.Paint;
 import android.graphics.Path;
-import android.graphics.Rect;
 import android.graphics.RectF;
 import android.os.Build;
 import android.os.Handler;
@@ -20,8 +19,6 @@ import android.view.View;
 import android.view.ViewConfiguration;
 import android.view.animation.DecelerateInterpolator;
 import android.widget.FrameLayout;
-
-import java.util.ArrayList;
 
 import com.limelight.nvstream.NvConnection;
 import com.limelight.nvstream.input.MouseButtonPacket;
@@ -144,7 +141,6 @@ public class VirtualMouseOverlay {
             public void onLayoutChange(View v, int left, int top, int right, int bottom,
                                        int oldLeft, int oldTop, int oldRight, int oldBottom) {
                 applySize(right - left, bottom - top);
-                updateGestureExclusion();
             }
         };
         root.addOnLayoutChangeListener(layoutListener);
@@ -158,38 +154,26 @@ public class VirtualMouseOverlay {
             @Override
             public void run() {
                 refreshLayout();
-                updateGestureExclusion();
             }
         });
-    }
-
-    /**
-     * Keep Android's edge-swipe navigation gestures from stealing drags that start
-     * or travel along the screen edges, where the mouse widget needs to sit.
-     */
-    private void updateGestureExclusion() {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
-            return;
-        }
-        int w = root.getWidth();
-        int h = root.getHeight();
-        if (w <= 0 || h <= 0) {
-            return;
-        }
-        int strip = Math.max(1, Math.round(28 * density));
-        ArrayList<Rect> rects = new ArrayList<>();
-        rects.add(new Rect(0, 0, strip, h));
-        rects.add(new Rect(w - strip, 0, w, h));
-        rects.add(new Rect(0, 0, w, strip));
-        rects.add(new Rect(0, h - strip, w, h));
-        root.setSystemGestureExclusionRects(rects);
     }
 
     private void updatePadSize() {
         int minDim = Math.min(screenWidth, screenHeight);
         float padS = Math.max(minDim * 0.26f, 72 * density); // pad width without close-button padding
-        padWidth = Math.round(padS * 1.20f);
+        // Width = close-button padding + visible pad + cursor lane (the pointer sits
+        // outside the pad, in its own lane to the left, and never overlaps it).
+        padWidth = Math.round(padS * (1.20f + 0.28f));
         padHeight = Math.round(padS * 1.12f + padS * 0.20f);
+    }
+
+    /** Anchor (pointer / widget top-left) is at pad-local (inset, inset); pad view spans to the right/bottom of it. */
+    private float maxWidgetLeft() {
+        return Math.max(0, screenWidth - padWidth + padView.padInset());
+    }
+
+    private float maxWidgetTop() {
+        return Math.max(0, screenHeight - padHeight + padView.padInset());
     }
 
     /** Re-fit the widget after the container size changed (e.g. rotation). */
@@ -243,8 +227,8 @@ public class VirtualMouseOverlay {
 
         if (expanded) {
             cancelRecenter();
-            widgetLeftX = clamp(widgetLeftX, 0, Math.max(0, screenWidth - padWidth));
-            widgetTopY = clamp(widgetTopY, 0, Math.max(0, screenHeight - padHeight));
+            widgetLeftX = clamp(widgetLeftX, 0, maxWidgetLeft());
+            widgetTopY = clamp(widgetTopY, 0, maxWidgetTop());
             panX = panY = 0;
             applyPan();
         }
@@ -372,8 +356,8 @@ public class VirtualMouseOverlay {
      * and the remote pointer keeps up with the hand.
      */
     private void dragWidgetBy(float dx, float dy) {
-        float maxL = Math.max(0, screenWidth - padWidth);
-        float maxT = Math.max(0, screenHeight - padHeight);
+        float maxL = maxWidgetLeft();
+        float maxT = maxWidgetTop();
 
         float wantX = widgetLeftX + dx;
         float wx = clamp(wantX, 0, maxL);
@@ -444,10 +428,11 @@ public class VirtualMouseOverlay {
         padView.setVisibility(View.VISIBLE);
         padView.resetState();
 
-        // The big mouse appears where the small icon was; pointer = its top-left corner
+        // The big mouse appears centered where the small icon was. The anchor (pointer)
+        // is the top-left of the whole footprint: cursor lane + pad.
         float inset = padView.padInset();
-        widgetLeftX = clamp(centerX - padWidth / 2f + inset, 0, Math.max(0, screenWidth - padWidth));
-        widgetTopY = clamp(centerY - padHeight / 2f + inset, 0, Math.max(0, screenHeight - padHeight));
+        widgetLeftX = clamp(centerX - (padWidth - inset) / 2f, 0, maxWidgetLeft());
+        widgetTopY = clamp(centerY - (padHeight - inset) / 2f, 0, maxWidgetTop());
         panX = panY = 0;
         applyPan();
         positionViews();
@@ -628,10 +613,11 @@ public class VirtualMouseOverlay {
         private final Path clipPath = new Path();
         private final Path arrowPath = new Path();
 
-        // Pad geometry (pad-local coordinates, origin at pad top-left)
-        private float S;      // pad width
-        private float H;      // pad height
+        // Pad geometry (pad-local coordinates, origin at visible pad top-left)
+        private float S;      // visible pad width
+        private float H;      // visible pad height
         private float xp;     // padding around pad inside the view
+        private float outX;   // cursor lane: width reserved left of the pad for the virtual pointer
         private float radius;
         private float stroke;
         private float midY;
@@ -682,8 +668,9 @@ public class VirtualMouseOverlay {
             if (S > 0) {
                 return;
             }
-            // pad width = view width / 1.20, and pad height = view height - 2 * padding
-            S = getWidth() / 1.20f;
+            // view width = cursor lane (0.28*S) + pad padding + visible pad (1.20*S in total for the pad part)
+            S = getWidth() / 1.48f;
+            outX = S * 0.28f;
             xp = S * 0.10f;
             H = S * 1.12f;
             radius = S * 0.24f;
@@ -701,8 +688,8 @@ public class VirtualMouseOverlay {
                 ensureGeometry();
                 return xp;
             }
-            // Pad width is 1.20 * S and xp is 0.10 * S
-            return padWidth / 12f;
+            // Pad view width is 1.48 * S and xp is 0.10 * S
+            return padWidth / 14.8f;
         }
 
         void resetState() {
@@ -730,8 +717,8 @@ public class VirtualMouseOverlay {
         }
 
         private int regionAt(float vx, float vy) {
-            // vx, vy are view-local coordinates
-            float lx = vx - xp;
+            // vx, vy are view-local coordinates; the visible pad starts right of the cursor lane
+            float lx = vx - (xp + outX);
             float ly = vy - xp;
 
             float cdx = lx - S, cdy = ly;
@@ -760,7 +747,7 @@ public class VirtualMouseOverlay {
                 return;
             }
             ensureGeometry();
-            float padLeft = xp, padTop = xp;
+            float padLeft = xp + outX, padTop = xp;
 
             // Save and translate so pad's top-left is (0, 0) in canvas coordinates
             canvas.save();
@@ -887,8 +874,9 @@ public class VirtualMouseOverlay {
             canvas.drawLine(ccx - k, ccy - k, ccx + k, ccy + k, paint);
             canvas.drawLine(ccx + k, ccy - k, ccx - k, ccy + k, paint);
 
-            // Enlarged virtual pointer anchored at the pad's top-left corner
-            drawVirtualPointer(canvas, padLeft, padTop);
+            // Enlarged virtual pointer in its own lane left of the pad (never overlaps it).
+            // Its tip sits on the widget anchor, i.e. the exact remote pointer position.
+            drawVirtualPointer(canvas, xp, xp);
         }
 
         private void drawVirtualPointer(Canvas canvas, float tipX, float tipY) {
