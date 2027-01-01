@@ -153,6 +153,7 @@ public class KeyMapStore {
                                 }
                             }
                             e.floating = eo.optBoolean("floating", false);
+                            e.expandedScale = (float) eo.optDouble("expandedScale", 1.0);
                             JSONArray sa = eo.optJSONArray("slots");
                             if (sa != null) {
                                 for (int k = 0; k < sa.length(); k++) {
@@ -217,6 +218,7 @@ public class KeyMapStore {
                     }
                     eo.put("wheelCodes", wa);
                     eo.put("floating", e.floating);
+                    eo.put("expandedScale", e.expandedScale);
                     JSONArray sa = new JSONArray();
                     for (KeyMapProfile.Slot s : e.slots) {
                         JSONObject so = new JSONObject();

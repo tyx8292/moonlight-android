@@ -67,6 +67,8 @@ public class KeyMapProfile {
         public int[] wheelCodes = new int[]{'W', 'S', 'A', 'D'};
         /** For TYPE_WHEEL: 自由摇杆（左半屏触发） instead of a fixed wheel. */
         public boolean floating = false;
+        /** For FUNC_WHEEL_MENU: scale of the expanded radial wheel (1 = default). */
+        public float expandedScale = 1f;
         /** Function clip slots / macro steps / look pad sensitivity etc. */
         public final List<Slot> slots = new ArrayList<>();
 
@@ -124,6 +126,7 @@ public class KeyMapProfile {
             e.func = func;
             e.wheelCodes = wheelCodes == null ? new int[]{'W', 'S', 'A', 'D'} : wheelCodes.clone();
             e.floating = floating;
+            e.expandedScale = expandedScale;
             for (Slot s : slots) {
                 e.slots.add(s.copy());
             }

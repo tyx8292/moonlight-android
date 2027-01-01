@@ -1176,8 +1176,8 @@ public class VirtualKeyboardPanel {
             }
             listener.onEntryUpdated(editingMenu);
         } else {
-            // 操作轮盘：被选中的单独按键移入轮盘后，不再保留在主屏方案中
-            if (isWheel && !picked.isEmpty()) {
+            // 操作轮盘 / 收纳盒：被选中的单独按键移入功能夹后，不再保留在主屏方案中
+            if (!picked.isEmpty()) {
                 listener.onRemoveEntries(new ArrayList<>(picked));
             }
             List<KeyMapProfile.Entry> list = listener.entries();

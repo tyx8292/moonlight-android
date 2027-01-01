@@ -1054,6 +1054,65 @@ public class KeyMapOverlay {
             }));
             configPanel.addView(row3);
         }
+
+        // Row 4 (操作轮盘 only): expanded radial wheel diameter
+        if (e.isFunc(KeyMapProfile.FUNC_WHEEL_MENU)) {
+            final float[] expandSteps = new float[]{0.65f, 0.85f, 1.0f, 1.2f, 1.4f};
+            final int[] expandIdx = {nearestStep(expandSteps, e.expandedScale)};
+            LinearLayout row4 = new LinearLayout(context);
+            row4.setOrientation(LinearLayout.HORIZONTAL);
+            row4.setGravity(Gravity.CENTER_VERTICAL);
+            row4.addView(cfgLabel("展开大小"));
+            final TextView expandVal = cfgLabel(String.valueOf(expandIdx[0] + 1));
+            final SeekBar expandSb = new SeekBar(context);
+            expandSb.setMax(expandSteps.length - 1);
+            expandSb.setProgress(expandIdx[0]);
+            tintSeekBar(expandSb);
+            expandSb.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+                @Override
+                public void onProgressChanged(SeekBar seekBar, int progress, boolean fromUser) {
+                    expandIdx[0] = progress;
+                    expandVal.setText(String.valueOf(progress + 1));
+                    if (fromUser) {
+                        e.expandedScale = expandSteps[progress];
+                    }
+                }
+
+                @Override
+                public void onStartTrackingTouch(SeekBar seekBar) {
+                }
+
+                @Override
+                public void onStopTrackingTouch(SeekBar seekBar) {
+                    store.save();
+                }
+            });
+            TextView expandMinus = cfgBtn("－", new View.OnClickListener() {
+                @Override
+                public void onClick(View v) {
+                    if (expandIdx[0] > 0) {
+                        expandSb.setProgress(expandIdx[0] - 1);
+                        e.expandedScale = expandSteps[expandIdx[0]];
+                        store.save();
+                    }
+                }
+            });
+            TextView expandPlus = cfgBtn("＋", new View.OnClickListener() {
+                @Override
+                public void onClick(View v) {
+                    if (expandIdx[0] < expandSteps.length - 1) {
+                        expandSb.setProgress(expandIdx[0] + 1);
+                        e.expandedScale = expandSteps[expandIdx[0]];
+                        store.save();
+                    }
+                }
+            });
+            row4.addView(expandMinus);
+            row4.addView(expandSb, new LinearLayout.LayoutParams(0, dp(30), 1f));
+            row4.addView(expandPlus);
+            row4.addView(expandVal);
+            configPanel.addView(row4);
+        }
     }
 
     private String defaultLabel(KeyMapProfile.Entry e) {
@@ -1545,7 +1604,9 @@ public class KeyMapOverlay {
         if (slots == null || slots.size() < 2) {
             return;
         }
-        float radius = Math.min(screenW, screenH) * 0.36f;
+        float scale = w.entry.expandedScale > 0 ? w.entry.expandedScale : 1f;
+        float radius = Math.min(Math.min(screenW, screenH) * 0.36f * scale,
+                Math.min(screenW, screenH) * 0.47f);
         float minC = radius + dp(8);
         float cx = clamp(w.entry.x * screenW, minC, Math.max(minC, screenW - minC));
         float cy = clamp(w.entry.y * screenH, minC, Math.max(minC, screenH - minC));
