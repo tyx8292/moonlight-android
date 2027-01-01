@@ -4,6 +4,9 @@ import android.app.AlertDialog;
 import android.content.Context;
 import android.content.DialogInterface;
 import android.content.res.ColorStateList;
+import android.graphics.Canvas;
+import android.graphics.Paint;
+import android.graphics.RectF;
 import android.graphics.drawable.GradientDrawable;
 import android.text.InputType;
 import android.util.DisplayMetrics;
@@ -64,7 +67,20 @@ public class KeyMapOverlay {
 
     private final FrameLayout root;
     private final Button editToggle;
+    private final View keyboardToggle;
+    private FrameLayout.LayoutParams keyboardParams;
     private final LinearLayout editBar;
+
+    /** Manually opens/closes the Android soft keyboard from the button under the gear. */
+    public interface KeyboardCallback {
+        void onToggle();
+        boolean isShowing();
+    }
+    private KeyboardCallback keyboardCallback = null;
+
+    public void setKeyboardCallback(KeyboardCallback cb) {
+        this.keyboardCallback = cb;
+    }
     private final LinearLayout configPanel;
     private final VirtualKeyboardPanel panel;
 
@@ -89,11 +105,6 @@ public class KeyMapOverlay {
     private View listPopup = null;
     private KeyMapRadialMenuView radialMenu = null;
     private boolean radialPreview = false;
-    private Runnable showKeyboardCallback = null;
-
-    public void setShowKeyboardCallback(Runnable cb) {
-        this.showKeyboardCallback = cb;
-    }
 
     private static class Widget {
         KeyMapProfile.Entry entry;
@@ -135,6 +146,28 @@ public class KeyMapOverlay {
             }
         });
         root.addView(editToggle, toggleParams);
+
+        // Android soft-keyboard button right below the gear
+        keyboardToggle = new KeyboardButtonView(context);
+        keyboardParams = new FrameLayout.LayoutParams(toggleSize, toggleSize);
+        keyboardParams.leftMargin = toggleParams.leftMargin;
+        keyboardParams.topMargin = toggleParams.topMargin + toggleSize + Math.round(8 * density);
+        keyboardToggle.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                if (keyboardCallback != null) {
+                    keyboardCallback.onToggle();
+                }
+                keyboardToggle.invalidate();
+                keyboardToggle.postDelayed(new Runnable() {
+                    @Override
+                    public void run() {
+                        keyboardToggle.invalidate();
+                    }
+                }, 250);
+            }
+        });
+        root.addView(keyboardToggle, keyboardParams);
 
         // Main edit toolbar
         editBar = new LinearLayout(context);
@@ -287,6 +320,13 @@ public class KeyMapOverlay {
             toggleParams.leftMargin = Math.round(15 * density);
             toggleParams.topMargin = Math.round(15 * density) + toggleSize + Math.round(8 * density);
             editToggle.setLayoutParams(toggleParams);
+            if (keyboardParams != null) {
+                keyboardParams.width = toggleSize;
+                keyboardParams.height = toggleSize;
+                keyboardParams.leftMargin = toggleParams.leftMargin;
+                keyboardParams.topMargin = toggleParams.topMargin + toggleSize + Math.round(8 * density);
+                keyboardToggle.setLayoutParams(keyboardParams);
+            }
         }
         endFloating();
         for (Widget wd : widgets) {
@@ -729,6 +769,7 @@ public class KeyMapOverlay {
             }
         });
         editToggle.setVisibility(View.GONE);
+        keyboardToggle.setVisibility(View.GONE);
         editBar.setVisibility(View.VISIBLE);
         configPanel.setVisibility(View.GONE);
         for (Widget w : widgets) {
@@ -768,6 +809,8 @@ public class KeyMapOverlay {
         editBar.setVisibility(View.GONE);
         configPanel.setVisibility(View.GONE);
         editToggle.setVisibility(View.VISIBLE);
+        keyboardToggle.setVisibility(View.VISIBLE);
+        keyboardToggle.invalidate();
         for (Widget w : widgets) {
             setEditMode(w, false);
             setSelectedVisual(w, false);
@@ -1520,11 +1563,7 @@ public class KeyMapOverlay {
             } else if (e.isFunc(KeyMapProfile.FUNC_RIGHTCLICK)) {
                 rightClickMode = true;
             } else if (e.isFunc(KeyMapProfile.FUNC_KEYBOARD)) {
-                if (showKeyboardCallback != null) {
-                    showKeyboardCallback.run();
-                } else {
-                    showKeyboardInputDialog();
-                }
+                showKeyboardInputDialog();
             } else if (e.isFunc(KeyMapProfile.FUNC_MACRO)) {
                 playMacro(e);
             }
@@ -2025,6 +2064,50 @@ public class KeyMapOverlay {
                 }
             }, delay);
             delay += 25;
+        }
+    }
+
+    /** Rounded keyboard icon button shown below the gear; highlights while the IME is open. */
+    private class KeyboardButtonView extends View {
+        private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
+
+        KeyboardButtonView(Context c) {
+            super(c);
+            setFocusable(false);
+        }
+
+        @Override
+        protected void onDraw(Canvas canvas) {
+            float w = getWidth(), h = getHeight();
+            if (w <= 0 || h <= 0) {
+                return;
+            }
+            boolean active = keyboardCallback != null && keyboardCallback.isShowing();
+            float r = Math.min(w, h) * 0.22f;
+            RectF bg = new RectF(1, 1, w - 1, h - 1);
+            paint.setStyle(Paint.Style.FILL);
+            paint.setColor(active ? 0xCC3D7BFF : 0x661E1E24);
+            canvas.drawRoundRect(bg, r, r, paint);
+            paint.setStyle(Paint.Style.STROKE);
+            paint.setStrokeWidth(Math.max(1.2f, 1.5f * density));
+            paint.setColor(active ? 0xFFFFFFFF : 0x99FFFFFF);
+            canvas.drawRoundRect(bg, r, r, paint);
+
+            float kx = w * 0.19f, ky = h * 0.27f, kw = w * 0.62f, kh = h * 0.46f;
+            paint.setStyle(Paint.Style.STROKE);
+            paint.setStrokeWidth(Math.max(1.4f, w * 0.024f));
+            paint.setColor(0xFFFFFFFF);
+            canvas.drawRoundRect(new RectF(kx, ky, kx + kw, ky + kh), w * 0.05f, w * 0.05f, paint);
+
+            float dot = Math.max(1.4f, w * 0.022f);
+            paint.setStyle(Paint.Style.FILL);
+            float[] xs = {0.30f, 0.43f, 0.56f, 0.69f};
+            for (float fy : new float[]{0.39f, 0.53f}) {
+                for (float fx : xs) {
+                    canvas.drawCircle(w * fx, h * fy, dot, paint);
+                }
+            }
+            canvas.drawRoundRect(new RectF(w * 0.39f, h * 0.62f, w * 0.61f, h * 0.65f), 1, 1, paint);
         }
     }
 }

@@ -70,7 +70,6 @@ public class PreferenceConfiguration {
     private static final String GAMEPAD_MOTION_FALLBACK_PREF_STRING = "checkbox_gamepad_motion_fallback";
     private static final String VIRTUAL_MOUSE_PREF_STRING = "checkbox_virtual_mouse";
     private static final String KEY_MAPPING_PREF_STRING = "checkbox_key_mapping";
-    private static final String AUTO_KEYBOARD_PREF_STRING = "checkbox_auto_keyboard";
 
     static final String DEFAULT_RESOLUTION = "1280x720";
     static final String DEFAULT_FPS = "60";
@@ -103,7 +102,6 @@ public class PreferenceConfiguration {
     private static final boolean DEFAULT_TOUCHSCREEN_TRACKPAD = true;
     private static final boolean DEFAULT_VIRTUAL_MOUSE = false;
     private static final boolean DEFAULT_KEY_MAPPING = false;
-    private static final boolean DEFAULT_AUTO_KEYBOARD = true;
     private static final String DEFAULT_AUDIO_CONFIG = "2"; // Stereo
     private static final boolean DEFAULT_LATENCY_TOAST = false;
     private static final String DEFAULT_FRAME_PACING = "latency";
@@ -163,7 +161,6 @@ public class PreferenceConfiguration {
     public boolean gamepadMotionSensorsFallbackToDevice;
     public boolean virtualMouse;
     public boolean keyMapping;
-    public boolean autoKeyboard;
 
     public static boolean isNativeResolution(int width, int height) {
         // It's not a native resolution if it matches an existing resolution option
@@ -612,7 +609,6 @@ public class PreferenceConfiguration {
         config.gamepadMotionSensorsFallbackToDevice = prefs.getBoolean(GAMEPAD_MOTION_FALLBACK_PREF_STRING, DEFAULT_GAMEPAD_MOTION_FALLBACK);
         config.virtualMouse = prefs.getBoolean(VIRTUAL_MOUSE_PREF_STRING, DEFAULT_VIRTUAL_MOUSE);
         config.keyMapping = prefs.getBoolean(KEY_MAPPING_PREF_STRING, DEFAULT_KEY_MAPPING);
-        config.autoKeyboard = prefs.getBoolean(AUTO_KEYBOARD_PREF_STRING, DEFAULT_AUTO_KEYBOARD);
 
         return config;
     }

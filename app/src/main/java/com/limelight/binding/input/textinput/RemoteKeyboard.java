@@ -60,7 +60,7 @@ public class RemoteKeyboard {
     }
 
     public boolean isShowing() {
-        return showing;
+        return showing && imm != null && imm.isAcceptingText();
     }
 
     public void show() {

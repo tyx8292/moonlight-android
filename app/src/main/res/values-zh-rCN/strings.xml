@@ -142,8 +142,6 @@
     <string name="summary_checkbox_virtual_mouse"> 开启后进入串流：屏幕右侧垂直居中会出现一个深色小圆图标，点它展开大鼠标（指针在鼠标左上角并随大鼠标移动；左上左键、右上右键、中间滚轮与中键、点下方主体=左键单击、按住主体拖动=拖大鼠标和指针）。拖到屏幕边缘时画面会跟着平移，因此能点到远端屏幕四周边角；点右上角 X 收回成小图标时画面自动居中。注意：它和“启用按键映射”（左上角齿轮）是两个独立开关。 </string>
     <string name="title_checkbox_key_mapping"> 启用按键映射（左上角齿轮） </string>
     <string name="summary_checkbox_key_mapping"> 在屏幕上显示可点击的虚拟按键，映射到键盘按键、组合键、鼠标键或滚轮；串流中点左上角齿轮进入编辑。 </string>
-    <string name="title_checkbox_auto_keyboard"> 点击输入框自动呼出安卓输入法 </string>
-    <string name="summary_checkbox_auto_keyboard"> 开启后，串流中点击电脑上的输入框、检测到输入光标闪烁时，自动弹出安卓输入法；输入的中英文内容会直接发送到电脑当前输入框。 </string>
     <string name="title_checkbox_flip_face_buttons"> 反转技能键 </string>
     <string name="summary_checkbox_flip_face_buttons"> 为手柄和虚拟手柄调转A/B和X/Y技能键 </string>
     <string name="category_on_screen_controls_settings"> 屏幕控制按钮设置 </string>

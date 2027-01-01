@@ -97,22 +97,6 @@ public class VirtualMouseOverlay {
     private ValueAnimator recenterAnim;
     private int lastSentX = -1, lastSentY = -1;
 
-    /** Notified when the user left-clicks, so the caret detector can watch for a text cursor. */
-    public interface ClickCallback {
-        void onLeftClick(float streamX, float streamY);
-    }
-    private ClickCallback clickCallback;
-
-    public void setClickCallback(ClickCallback cb) {
-        this.clickCallback = cb;
-    }
-
-    private void notifyLeftClick() {
-        if (clickCallback != null) {
-            clickCallback.onLeftClick(pointerX(), pointerY());
-        }
-    }
-
     public VirtualMouseOverlay(Context context, NvConnection conn, FrameLayout parent, View streamView) {
         this.context = context;
         this.conn = conn;
@@ -1032,7 +1016,6 @@ public class VirtualMouseOverlay {
                             @Override
                             public void run() {
                                 conn.sendMouseButtonUp(MouseButtonPacket.BUTTON_LEFT);
-                                notifyLeftClick();
                             }
                         }, 60);
                     }
@@ -1056,7 +1039,6 @@ public class VirtualMouseOverlay {
             switch (region) {
                 case REGION_LEFT:
                     conn.sendMouseButtonUp(MouseButtonPacket.BUTTON_LEFT);
-                    notifyLeftClick();
                     break;
                 case REGION_RIGHT:
                     conn.sendMouseButtonUp(MouseButtonPacket.BUTTON_RIGHT);
